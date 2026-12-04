@@ -15,6 +15,7 @@
           git
           gh
           nodejs_24
+          sketchybar
         ];
 
       # Path mappings for homebrew needed (f.e. for podman)
@@ -28,6 +29,9 @@
 
       system.primaryUser = "tobias.taschenberger";
       system.defaults.NSGlobalDomain = {
+        # Replace the native menu bar with SketchyBar.
+        _HIHideMenuBar = true;
+
         # Disable automatic spell correction
 	NSAutomaticSpellingCorrectionEnabled = false;
 

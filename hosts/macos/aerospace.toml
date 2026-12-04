@@ -1,6 +1,13 @@
 config-version = 2
 start-at-login = true
 auto-reload-config = true
+after-startup-command = ['exec-and-forget /etc/profiles/per-user/tobias.taschenberger/bin/sketchybar']
+exec-on-workspace-change = ['/bin/bash', '-c',
+  '/etc/profiles/per-user/tobias.taschenberger/bin/sketchybar --trigger aerospace_workspace_change FOCUSED_WORKSPACE=$AEROSPACE_FOCUSED_WORKSPACE'
+]
+
+# Mauszeiger springt beim Wechsel auf einen anderen Monitor in dessen Mitte
+on-focused-monitor-changed = ['move-mouse monitor-lazy-center']
 
 enable-normalization-flatten-containers = true
 enable-normalization-opposite-orientation-for-nested-containers = true
@@ -54,7 +61,7 @@ alt-shift-7 = "move-node-to-workspace 7"
 alt-shift-8 = "move-node-to-workspace 8"
 alt-shift-9 = "move-node-to-workspace 9"
 
-alt-tab = "workspace¬back-and-forth"
+alt-tab = "workspace-back-and-forth"
 alt-shift-tab = "move-workspace-to-monitor --wrap-around next"
 alt-shift-semicolon = "mode service"
 
