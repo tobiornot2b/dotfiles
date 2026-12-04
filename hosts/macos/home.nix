@@ -21,7 +21,7 @@
       icon=" $icon"
     fi
 
-    /etc/profiles/per-user/tobias.taschenberger/bin/sketchybar --set "$NAME" drawing=on icon="$icon"
+    /etc/profiles/per-user/tobias.taschenberger/bin/sketchybar --set "$NAME" drawing=on icon="$icon" label="$charge%"
   '';
   volumeScript = pkgs.writeShellScript "sketchybar-volume" ''
     state=$(/usr/bin/osascript -e 'set v to get volume settings' -e 'return (output volume of v as text) & "," & (output muted of v as text)') || exit 1
@@ -37,6 +37,22 @@
 
     /etc/profiles/per-user/tobias.taschenberger/bin/sketchybar --set "$NAME" icon="$icon" label="$volume%"
   '';
+  microphoneDetector = pkgs.runCommand "microphone-active" { nativeBuildInputs = [ pkgs.stdenv.cc ]; } ''
+    mkdir -p "$out/bin"
+    cc -framework CoreAudio ${./microphone-active.c} -o "$out/bin/microphone-active"
+  '';
+  microphoneScript = pkgs.writeShellScript "sketchybar-microphone" ''
+    state=$(${microphoneDetector}/bin/microphone-active) || exit 1
+    /etc/profiles/per-user/tobias.taschenberger/bin/sketchybar --set "$NAME" drawing="$state"
+  '';
+  cameraDetector = pkgs.runCommand "camera-active" { nativeBuildInputs = [ pkgs.stdenv.cc ]; } ''
+    mkdir -p "$out/bin"
+    cc -framework CoreMediaIO ${./camera-active.c} -o "$out/bin/camera-active"
+  '';
+  cameraScript = pkgs.writeShellScript "sketchybar-camera" ''
+    state=$(${cameraDetector}/bin/camera-active) || exit 1
+    /etc/profiles/per-user/tobias.taschenberger/bin/sketchybar --set "$NAME" drawing="$state"
+  '';
 in {
   imports = [
     ../../home/core.nix
@@ -46,6 +62,11 @@ in {
   ];
 
   home.file.".aerospace.toml".source = ./aerospace.toml;
+  xdg.configFile."aerospace/focus-app.sh".source = ./focus-app.sh;
+  home.file.".hushlogin".text = "";
+  xdg.configFile."ghostty/config".text = ''
+    macos-titlebar-style = hidden
+  '';
   programs.sketchybar = {
     enable = true;
     service.enable = false; # AeroSpace starts SketchyBar.
@@ -54,9 +75,9 @@ in {
       export PATH=/etc/profiles/per-user/tobias.taschenberger/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
 
       # Use a transparent bar as a canvas for three opaque sections.
-      sketchybar --bar position=top topmost=on height=28 margin=10 y_offset=5 \
+      sketchybar --bar position=top topmost=on height=28 margin=12 y_offset=5 \
         color=0x00000000 border_width=0 \
-        padding_left=10 padding_right=10
+        padding_left=0 padding_right=0
 
       sketchybar --default icon.color=0xffffffff label.color=0xffffffff \
         label.font="SF Pro:Regular:13.0" padding_left=6 padding_right=6
@@ -108,7 +129,8 @@ in {
 
       sketchybar --add item battery right \
         --set battery icon.font="JetBrainsMono Nerd Font:Regular:14.0" \
-          icon.color=0xff7aa2f7 icon.padding_left=8 icon.padding_right=8 label.drawing=off \
+          icon.color=0xff7aa2f7 icon.padding_left=8 icon.padding_right=5 \
+          label.drawing=on label.color=0xffc0caf5 label.padding_right=8 \
           update_freq=60 \
           script="${batteryScript}" \
         --subscribe battery power_source_change system_woke
@@ -120,9 +142,26 @@ in {
           script="${volumeScript}" \
         --subscribe volume volume_change system_woke
 
+      # Leave a gap between the status items and the privacy indicators.
+      sketchybar --add item privacy_gap right \
+        --set privacy_gap width=8 icon.drawing=off label.drawing=off \
+          padding_left=0 padding_right=0
+
+      # Show when any process is using an audio input stream.
+      sketchybar --add item microphone right \
+        --set microphone icon='󰍬' icon.font="JetBrainsMono Nerd Font:Regular:14.0" \
+          icon.color=0xffff9e64 label.drawing=off drawing=off updates=on \
+          update_freq=3 script="${microphoneScript}"
+
+      sketchybar --add item camera right \
+        --set camera icon='󰄀' icon.font="JetBrainsMono Nerd Font:Regular:14.0" \
+          icon.color=0xff9ece6a label.drawing=off drawing=off updates=on \
+          update_freq=3 script="${cameraScript}"
+
       sketchybar --add bracket workspace_section '/workspace\..*/' \
         --add bracket app_section front_app \
         --add bracket status_section clock date battery volume \
+        --add bracket privacy_section microphone camera \
         --set '/.*_section/' background.color=0xff24283b \
           background.border_color=0xff414868 background.border_width=1 \
           background.corner_radius=8 background.height=28

@@ -22,6 +22,7 @@
   ];
 
   homebrew.casks = [
+    "t3-code"
     "aerospace"
     "ghostty"
     "vorssaint"

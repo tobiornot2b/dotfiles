@@ -1,7 +1,10 @@
 config-version = 2
 start-at-login = true
 auto-reload-config = true
-after-startup-command = ['exec-and-forget /etc/profiles/per-user/tobias.taschenberger/bin/sketchybar']
+after-startup-command = [
+  'exec-and-forget /etc/profiles/per-user/tobias.taschenberger/bin/sketchybar',
+  'exec-and-forget /run/current-system/sw/bin/borders style=round width=4.0 active_color=0xff7aa2f7 inactive_color=0xff414868',
+]
 exec-on-workspace-change = ['/bin/bash', '-c',
   '/etc/profiles/per-user/tobias.taschenberger/bin/sketchybar --trigger aerospace_workspace_change FOCUSED_WORKSPACE=$AEROSPACE_FOCUSED_WORKSPACE'
 ]
@@ -14,19 +17,31 @@ enable-normalization-opposite-orientation-for-nested-containers = true
 default-root-container-layout = "tiles"
 default-root-container-orientation = "auto"
 
-gaps.inner.horizontal = 8
-gaps.inner.vertical = 8
-gaps.outer.left = 8
-gaps.outer.bottom = 8
-gaps.outer.top = 8
-gaps.outer.right = 8
+gaps.inner.horizontal = 12
+gaps.inner.vertical = 12
+gaps.outer.left = 12
+gaps.outer.bottom = 12
+gaps.outer.top = 12
+gaps.outer.right = 12
+
+[[on-window-detected]]
+if.app-id = 'com.logseq.logseq-og'
+run = 'layout floating'
 
 [mode.main.binding]
 alt-slash = "layout tiles horizontal vertical"
 alt-comma = "layout accordion horizontal vertical"
 
 alt-enter = '''exec-and-forget sh -c 'open -na Ghostty' '''
-alt-shift-f = 'fullscreen'
+alt-w = '''exec-and-forget /usr/bin/open -na "Google Chrome"'''
+# AI Chat is the chat.exxeta.info Safari web app.
+alt-a = 'exec-and-forget /bin/bash ~/.config/aerospace/focus-app.sh com.apple.Safari.WebApp.0081455D-26EF-4AE8-93C5-3621C284C92D'
+alt-o = 'exec-and-forget /bin/bash ~/.config/aerospace/focus-app.sh com.logseq.logseq-og floating'
+alt-t = 'exec-and-forget /bin/bash ~/.config/aerospace/focus-app.sh com.microsoft.teams2 oldest'
+alt-shift-t = 'exec-and-forget /bin/bash ~/.config/aerospace/focus-app.sh com.microsoft.teams2 newest'
+alt-f = 'fullscreen'
+alt-shift-c = 'reload-config'
+alt-shift-q = '''exec-and-forget /bin/sh -c '/usr/bin/pkill -x AeroSpace; while /usr/bin/pgrep -x AeroSpace >/dev/null; do /bin/sleep 0.1; done; /usr/bin/open -a AeroSpace' '''
 
 alt-h = "focus left"
 alt-j = "focus down"

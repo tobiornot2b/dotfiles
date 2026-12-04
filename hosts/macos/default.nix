@@ -16,6 +16,7 @@
           gh
           nodejs_24
           sketchybar
+          jankyborders
         ];
 
       fonts.packages = [ pkgs.nerd-fonts.jetbrains-mono ];
