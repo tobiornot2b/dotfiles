@@ -1,4 +1,43 @@
-{pkgs, config, ...}: {
+{pkgs, config, ...}: let
+  batteryScript = pkgs.writeShellScript "sketchybar-battery" ''
+    status=$(/usr/bin/pmset -g batt) || exit 1
+    if [[ "$status" =~ ([0-9]+)% ]]; then
+      charge="''${BASH_REMATCH[1]}"
+    else
+      /etc/profiles/per-user/tobias.taschenberger/bin/sketchybar --set "$NAME" drawing=off
+      exit 0
+    fi
+
+    if (( charge <= 10 )); then icon='󰁺'
+    elif (( charge <= 30 )); then icon='󰁼'
+    elif (( charge <= 50 )); then icon='󰁾'
+    elif (( charge <= 80 )); then icon='󰂀'
+    else icon='󰁹'
+    fi
+
+    if [[ "$status" == *"; charging;"* ]]; then
+      icon="󰂄 $icon"
+    elif [[ "$status" == *"AC Power"* ]]; then
+      icon=" $icon"
+    fi
+
+    /etc/profiles/per-user/tobias.taschenberger/bin/sketchybar --set "$NAME" drawing=on icon="$icon"
+  '';
+  volumeScript = pkgs.writeShellScript "sketchybar-volume" ''
+    state=$(/usr/bin/osascript -e 'set v to get volume settings' -e 'return (output volume of v as text) & "," & (output muted of v as text)') || exit 1
+    volume="''${state%%,*}"
+    muted="''${state##*,}"
+    [[ "$volume" =~ ^[0-9]+$ ]] || exit 1
+
+    if [[ "$muted" == true ]] || (( volume == 0 )); then icon='󰖁'
+    elif (( volume < 35 )); then icon='󰕿'
+    elif (( volume < 70 )); then icon='󰖀'
+    else icon='󰕾'
+    fi
+
+    /etc/profiles/per-user/tobias.taschenberger/bin/sketchybar --set "$NAME" icon="$icon" label="$volume%"
+  '';
+in {
   imports = [
     ../../home/core.nix
     ../../home/ai.nix
@@ -14,8 +53,10 @@
       # GUI apps do not inherit the Nix user profile in PATH.
       export PATH=/etc/profiles/per-user/tobias.taschenberger/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin
 
-      # A translucent dark bar, inspired by neutonfoo's SketchyBar palette.
-      sketchybar --bar position=top topmost=on height=32 color=0x8024283b padding_left=10 padding_right=10
+      # Use a transparent bar as a canvas for three opaque sections.
+      sketchybar --bar position=top topmost=on height=28 margin=10 y_offset=5 \
+        color=0x00000000 border_width=0 \
+        padding_left=10 padding_right=10
 
       sketchybar --default icon.color=0xffffffff label.color=0xffffffff \
         label.font="SF Pro:Regular:13.0" padding_left=6 padding_right=6
@@ -24,37 +65,70 @@
       # each workspace bound in aerospace.toml and highlight the focused one.
       sketchybar --add event aerospace_workspace_change
       for sid in 1 2 3 4 5 6 7 8 9; do
+        case "$sid" in
+          1) name=code; icon='' ;;
+          2) name=web;  icon='' ;;
+          3) name=term; icon='' ;;
+          4) name=todo; icon='' ;;
+          5) name=chat; icon='' ;;
+          *) name="$sid"; icon="" ;;
+        esac
+        if [ -n "$icon" ]; then icon_drawing=on; else icon_drawing=off; fi
         sketchybar --add item "workspace.$sid" left \
-          --subscribe "workspace.$sid" aerospace_workspace_change \
-          --set "workspace.$sid" icon.drawing=off label="$sid" \
+          --set "workspace.$sid" icon="$icon" icon.drawing="$icon_drawing" icon.font="JetBrainsMono Nerd Font:Regular:14.0" \
+            icon.color=0xffa9b1d6 icon.highlight_color=0xffc0caf5 icon.padding_right=4 \
+            label="$name" \
             label.color=0xffa9b1d6 label.highlight_color=0xffc0caf5 \
             label.width=dynamic label.align=center label.padding_left=0 label.padding_right=0 \
-            padding_left=3 padding_right=3 \
-            background.color=0xdd1f2335 background.border_color=0xff7aa2f7 \
-            background.border_width=2 background.corner_radius=7 \
+            padding_left=8 padding_right=8 \
+            background.color=0xff30364d background.border_width=0 background.corner_radius=6 \
             background.height=20 background.drawing=off \
-            click_script="/opt/homebrew/bin/aerospace workspace $sid" \
-            script='if [ "$NAME" = "workspace.$FOCUSED_WORKSPACE" ]; then /etc/profiles/per-user/tobias.taschenberger/bin/sketchybar --set "$NAME" background.drawing=on label.highlight=on label.width=26; else /etc/profiles/per-user/tobias.taschenberger/bin/sketchybar --set "$NAME" background.drawing=off label.highlight=off label.width=dynamic; fi'
+            click_script="/opt/homebrew/bin/aerospace workspace $sid"
       done
 
-      # The narrow glyph for 1 sits slightly right of its visual center.
-      sketchybar --set workspace.1 background.x_offset=2
+      # Poll for window moves and closures, and update immediately on a workspace switch.
+      sketchybar --add item workspace_refresh left \
+        --set workspace_refresh drawing=off updates=on update_freq=3 \
+          script="/bin/bash ${./sketchybar-workspaces.sh}" \
+        --subscribe workspace_refresh aerospace_workspace_change
 
-      sketchybar --add item front_app left \
-        --set front_app icon.drawing=off \
+      sketchybar --add item front_app center \
+        --set front_app icon.drawing=off label.padding_left=8 label.padding_right=8 \
           script='/etc/profiles/per-user/tobias.taschenberger/bin/sketchybar --set "$NAME" label="$INFO"' \
         --subscribe front_app front_app_switched
 
       sketchybar --add item clock right \
-        --set clock icon.drawing=off update_freq=60 \
-          script='/etc/profiles/per-user/tobias.taschenberger/bin/sketchybar --set "$NAME" label="$(date "+%a %d %b %H:%M")"'
+        --set clock icon.drawing=off label.color=0xffc0caf5 label.padding_right=8 update_freq=30 \
+          script='/etc/profiles/per-user/tobias.taschenberger/bin/sketchybar --set "$NAME" label="$(date "+%H:%M")"'
 
-      # Initialize the highlight before the first workspace switch.
+      sketchybar --add item date right \
+        --set date icon.drawing=off label.font="SF Pro:Bold:13.0" \
+          label.color=0xffc0caf5 update_freq=30 \
+          script='/etc/profiles/per-user/tobias.taschenberger/bin/sketchybar --set "$NAME" label="$(date "+%a %d.%m")"'
+
+      sketchybar --add item battery right \
+        --set battery icon.font="JetBrainsMono Nerd Font:Regular:14.0" \
+          icon.color=0xff7aa2f7 icon.padding_left=8 icon.padding_right=8 label.drawing=off \
+          update_freq=60 \
+          script="${batteryScript}" \
+        --subscribe battery power_source_change system_woke
+
+      sketchybar --add item volume right \
+        --set volume icon.font="JetBrainsMono Nerd Font:Regular:14.0" \
+          icon.color=0xff7aa2f7 icon.padding_left=8 icon.padding_right=5 \
+          label.color=0xffc0caf5 label.padding_right=4 update_freq=30 \
+          script="${volumeScript}" \
+        --subscribe volume volume_change system_woke
+
+      sketchybar --add bracket workspace_section '/workspace\..*/' \
+        --add bracket app_section front_app \
+        --add bracket status_section clock date battery volume \
+        --set '/.*_section/' background.color=0xff24283b \
+          background.border_color=0xff414868 background.border_width=1 \
+          background.corner_radius=8 background.height=28
+
+      # Initialize the items before the first workspace switch.
       sketchybar --update
-      focused=$(/opt/homebrew/bin/aerospace list-workspaces --focused 2>/dev/null)
-      if [ -n "$focused" ]; then
-        sketchybar --trigger aerospace_workspace_change FOCUSED_WORKSPACE="$focused"
-      fi
     '';
   };
 

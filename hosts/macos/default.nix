@@ -18,6 +18,8 @@
           sketchybar
         ];
 
+      fonts.packages = [ pkgs.nerd-fonts.jetbrains-mono ];
+
       # Path mappings for homebrew needed (f.e. for podman)
       environment.systemPath = [
         "/opt/homebrew/bin"
