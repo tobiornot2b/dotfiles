@@ -18,17 +18,21 @@
     "podman"
     "podman-compose"
     "tailscale"
+    "netbirdio/tap/netbird"
   ];
 
   homebrew.casks = [
     "aerospace"
     "ghostty"
-    "raycast"
+    "vorssaint"
     "sweet-home3d"
     "logseq-og"
     "dbeaver-community"
     "google-chrome"
     "kdenlive"
     "bruno"
+    "discord"
+    "steam"
+    "keymapp"
   ];
 }
