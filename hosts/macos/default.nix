@@ -1,5 +1,10 @@
 { pkgs, ... }: {
 
+      # GUI apps (e.g. T3 Code) don't inherit shell env; the corporate proxy's CA
+      # must be visible to them. Bundle = nix CA bundle + exported corp root
+      # (~/.config/ca-combined.pem, created by hand).
+      launchd.user.envVariables.NODE_EXTRA_CA_CERTS = "/Users/tobias.taschenberger/.config/ca-combined.pem";
+
       imports = [
         ./homebrew.nix
       ];
@@ -34,6 +39,9 @@
       system.defaults.NSGlobalDomain = {
         # Replace the native menu bar with SketchyBar.
         _HIHideMenuBar = true;
+
+        # Ctrl+Cmd + drag anywhere on a window to move it.
+        NSWindowShouldDragOnGesture = true;
 
         # Disable automatic spell correction
 	NSAutomaticSpellingCorrectionEnabled = false;

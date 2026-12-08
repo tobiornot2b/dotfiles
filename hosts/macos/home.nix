@@ -8,17 +8,20 @@
       exit 0
     fi
 
-    if (( charge <= 10 )); then icon='󰁺'
-    elif (( charge <= 30 )); then icon='󰁼'
-    elif (( charge <= 50 )); then icon='󰁾'
-    elif (( charge <= 80 )); then icon='󰂀'
-    else icon='󰁹'
-    fi
-
-    if [[ "$status" == *"; charging;"* ]]; then
-      icon="󰂄 $icon"
-    elif [[ "$status" == *"AC Power"* ]]; then
-      icon=" $icon"
+    if [[ "$status" == *"; charging;"* || "$status" == *"AC Power"* ]]; then
+      if (( charge <= 10 )); then icon='󰢜'
+      elif (( charge <= 30 )); then icon='󰂇'
+      elif (( charge <= 50 )); then icon='󰢝'
+      elif (( charge <= 80 )); then icon='󰂊'
+      else icon='󰂅'
+      fi
+    else
+      if (( charge <= 10 )); then icon='󰁺'
+      elif (( charge <= 30 )); then icon='󰁼'
+      elif (( charge <= 50 )); then icon='󰁾'
+      elif (( charge <= 80 )); then icon='󰂀'
+      else icon='󰁹'
+      fi
     fi
 
     /etc/profiles/per-user/tobias.taschenberger/bin/sketchybar --set "$NAME" drawing=on icon="$icon" label="$charge%"
@@ -63,7 +66,10 @@ in {
 
   home.file.".aerospace.toml".source = ./aerospace.toml;
   xdg.configFile."aerospace/focus-app.sh".source = ./focus-app.sh;
+  xdg.configFile."aerospace/toggle-bar.sh".source = ./toggle-bar.sh;
+  xdg.configFile."aerospace/scratchpad.sh".source = ./scratchpad.sh;
   home.file.".hushlogin".text = "";
+  home.sessionPath = [ "$HOME/.local/bin" ];
   xdg.configFile."ghostty/config".text = ''
     macos-titlebar-style = hidden
   '';
