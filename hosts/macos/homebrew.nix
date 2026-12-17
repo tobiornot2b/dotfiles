@@ -27,6 +27,7 @@
     "ghostty"
     "vorssaint"
     "sweet-home3d"
+    "logseq"
     "logseq-og"
     "dbeaver-community"
     "google-chrome"
@@ -35,5 +36,8 @@
     "discord"
     "steam"
     "keymapp"
+    "homerow"
+    "zen"
+    "chatgpt"
   ];
 }

@@ -194,8 +194,42 @@ in {
         name = "tobiornot2b";
         email = "pgpg.toby@gmail.com";
       };
+      # Reset nix-git's built-in "osxkeychain" helper (from its etc/gitconfig)
+      # and use Apple's helper from the Command Line Tools instead.
+      credential.helper = [
+        ""
+        "/Library/Developer/CommandLineTools/usr/libexec/git-core/git-credential-osxkeychain"
+      ];
     };
   };
+
+  # Cache SSH key passphrase in the macOS keychain: enter it once, then
+  # it's loaded into the launchd ssh-agent and survives reboots.
+  programs.ssh = {
+    enable = true;
+    enableDefaultConfig = false;
+    settings."*" = {
+      addKeysToAgent = "yes";
+      IgnoreUnknown = "UseKeychain";
+      UseKeychain = "yes";
+    };
+  };
+
+  # gh + its git credential helper (replaces `gh auth setup-git`, which
+  # can't write to the read-only, home-manager-managed git config).
+  # gitCredentialHelper is on by default and adds the github.com /
+  # gist.github.com helpers, resetting osxkeychain for those hosts only.
+  # Auth tokens stay in hosts.yml / keychain via `gh auth login`.
+  programs.gh = {
+    enable = true;
+    gitCredentialHelper.enable = true;
+    settings = {
+      git_protocol = "https";
+      aliases.co = "pr checkout";
+    };
+  };
+  # config.yml was created by gh before home-manager managed it.
+  xdg.configFile."gh/config.yml".force = true;
 
   # Out-of-store symlink so nvim config can be edited without rebuilding.
   # home-manager owns this symlink itself, so it won't conflict with

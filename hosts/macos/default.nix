@@ -18,7 +18,6 @@
         [ 
           vim
           git
-          gh
           nodejs_24
           sketchybar
           jankyborders
