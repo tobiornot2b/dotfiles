@@ -39,5 +39,7 @@
     "homerow"
     "zen"
     "chatgpt"
+    "obs"
+    "zoom"
   ];
 }
