@@ -272,75 +272,42 @@ sudo journalctl -u apps-compose -f
 curl https://todo.tobiornot2b.com
 ```
 
-### AWS Backup Prerequisites
+### Google Drive Backup Prerequisites
 
-Backups are stored in the AWS S3 bucket
-`tmaede-backup` in `eu-central-1`. Keep S3
-Block Public Access enabled. A bucket may contain independent Restic
-repositories under separate prefixes, for example `vikunja/` and
-`nextcloud/`.
+Backups go to the personal Google Drive (Google One storage) through rclone.
+A Google Cloud project is only needed for the OAuth client; no billing
+account is required.
 
-Create a dedicated IAM user such as `tmaede-restic-backup`, with no console
-access. Create an access key for it and attach the following inline policy. It
-limits the user to this bucket while allowing Restic to upload, restore, use
-multipart uploads, and prune expired backup data:
+1. Create a project and enable the Google Drive API.
+2. Configure the OAuth consent screen: audience **External**, scope
+   `https://www.googleapis.com/auth/drive.file`.
+3. Publish the app (status **In production**). In "Testing", the token
+   expires after 7 days and backups fail.
+4. Create an OAuth client of type **Desktop app**. A service account does not
+   work, because it cannot use the storage of a personal account.
+5. On a machine with a browser, run `nix run nixpkgs#rclone -- config` and
+   create a `drive` remote named `gdrive` with that client and scope
+   `drive.file`.
 
-```json
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    {
-      "Sid": "ListResticBucket",
-      "Effect": "Allow",
-      "Action": [
-        "s3:GetBucketLocation",
-        "s3:ListBucket",
-        "s3:ListBucketMultipartUploads"
-      ],
-      "Resource": "arn:aws:s3:::tmaede-backup"
-    },
-    {
-      "Sid": "ManageResticObjects",
-      "Effect": "Allow",
-      "Action": [
-        "s3:GetObject",
-        "s3:PutObject",
-        "s3:DeleteObject",
-        "s3:AbortMultipartUpload",
-        "s3:ListMultipartUploadParts"
-      ],
-      "Resource": "arn:aws:s3:::tmaede-backup/*"
-    }
-  ]
-}
-```
-
-Do not use an AWS root access key or `AmazonS3FullAccess`. `s3:DeleteObject`
-is required because the configured Restic retention task prunes unreferenced
-repository data. Store the access-key ID and secret access key only in the
-agenix-encrypted Restic secret described below.
+With `drive.file`, rclone only sees files created by this OAuth client. Keep
+the client: a new one would not see the existing repository.
 
 ### Automated Vikunja Backups
 
 `vikunja-backup.timer` runs nightly at 01:00 (Europe/Berlin). It stops
 Vikunja briefly, creates a logical PostgreSQL dump plus a copy of the
 attachment directory, and sends the staging directory to the encrypted Restic
-repository in S3. PostgreSQL's raw data directory is intentionally not copied.
+repository `rclone:gdrive:backups/contabo-server/vikunja`. PostgreSQL's raw
+data directory is intentionally not copied. Retention: 7 daily, 4 weekly,
+12 monthly, 3 yearly snapshots.
 
-Before deploying, create the two agenix secrets:
+Create the two agenix secrets before deploying:
 
 ```bash
-agenix -e secrets/contabo-server/restic-s3.env.age
-agenix -e secrets/contabo-server/restic-password.age
-```
-
-`restic-s3.env.age` must use this dotenv format:
-
-```dotenv
-RESTIC_REPOSITORY=s3:s3.eu-central-1.amazonaws.com/tmaede-backup/vikunja
-AWS_DEFAULT_REGION=eu-central-1
-AWS_ACCESS_KEY_ID=...
-AWS_SECRET_ACCESS_KEY=...
+cd secrets
+agenix -e contabo-server/rclone-gdrive.conf.age < ~/.config/rclone/rclone.conf
+rm ~/.config/rclone/rclone.conf
+agenix -e contabo-server/restic-password.age
 ```
 
 `restic-password.age` contains only a long, unique repository password. Keep
@@ -352,6 +319,18 @@ Useful commands on the server:
 sudo systemctl start vikunja-backup.service
 systemctl list-timers vikunja-backup.timer
 sudo journalctl -u vikunja-backup.service -n 100
+```
+
+To inspect or restore the repository, open a root shell with `sudo -i`:
+
+```bash
+export RCLONE_CONFIG=/run/agenix/rclone-gdrive.conf
+export RESTIC_PASSWORD_FILE=/run/agenix/restic-password
+export RESTIC_REPOSITORY=rclone:gdrive:backups/contabo-server/vikunja
+
+restic snapshots
+restic check
+restic restore latest --tag vikunja --target /root/vikunja-restore
 ```
 
 ### Certificate Renewal

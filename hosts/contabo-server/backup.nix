@@ -1,14 +1,25 @@
 { config, pkgs, ... }:
 
 {
-  environment.systemPackages = [ pkgs.restic ];
+  environment.systemPackages = [ pkgs.restic pkgs.rclone ];
 
   systemd.tmpfiles.rules = [
     "d /var/lib/apps/backups 0700 root root -"
   ];
 
-  # Credentials for the encrypted, off-site Restic repository. The repository
-  # password is deliberately kept in a separate secret file.
+  # Google Drive access (OAuth client and token, scope drive.file) for the
+  # encrypted, off-site Restic repository. The repository password is
+  # deliberately kept in a separate secret file.
+  age.secrets."rclone-gdrive.conf" = {
+    file = ../../secrets/contabo-server/rclone-gdrive.conf.age;
+    path = "/run/agenix/rclone-gdrive.conf";
+    owner = "root";
+    group = "root";
+    mode = "0400";
+  };
+
+  # Former S3 repository. No longer written to, kept as a fallback until the
+  # AWS bucket is deleted.
   age.secrets."restic-s3.env" = {
     file = ../../secrets/contabo-server/restic-s3.env.age;
     path = "/run/agenix/restic-s3.env";
@@ -27,14 +38,15 @@
 
   # First create a consistent, logical PostgreSQL dump and a copy of Vikunja's
   # attachment directory. Restic then encrypts and uploads that staging
-  # directory directly to S3. The short Vikunja stop prevents writes from
-  # producing a database/files mismatch.
+  # directory to Google Drive through rclone. The short Vikunja stop prevents
+  # writes from producing a database/files mismatch.
   systemd.services.vikunja-backup = {
-    description = "Back up Vikunja to the encrypted Restic S3 repository";
+    description = "Back up Vikunja to the encrypted Restic repository on Google Drive";
 
     after = [
       "docker.service"
       "apps-compose.service"
+      "network-online.target"
       "agenix-identity.service"
       "agenix.service"
     ];
@@ -44,9 +56,13 @@
       "apps-compose.service"
     ];
 
-    path = with pkgs; [ docker restic rsync coreutils ];
+    wants = [ "network-online.target" ];
+
+    path = with pkgs; [ docker restic rclone rsync coreutils ];
 
     environment = {
+      RESTIC_REPOSITORY = "rclone:gdrive:backups/contabo-server/vikunja";
+      RCLONE_CONFIG = "/run/vikunja-backup/rclone.conf";
       RESTIC_PASSWORD_FILE = config.age.secrets."restic-password".path;
       XDG_CACHE_HOME = "/var/cache/vikunja-backup";
     };
@@ -54,17 +70,23 @@
     serviceConfig = {
       Type = "oneshot";
       CacheDirectory = "vikunja-backup";
-      EnvironmentFile = [
-        config.age.secrets."apps.env".path
-        config.age.secrets."restic-s3.env".path
-      ];
+      RuntimeDirectory = "vikunja-backup";
+      RuntimeDirectoryMode = "0700";
+      EnvironmentFile = config.age.secrets."apps.env".path;
     };
 
     script = ''
       set -euo pipefail
       umask 077
 
-      staging="$(mktemp -d /var/lib/apps/backups/vikunja.XXXXXX)"
+      # rclone writes refreshed access tokens back to its config, so give it a
+      # private writable copy of the secret.
+      install -m 0600 ${config.age.secrets."rclone-gdrive.conf".path} "$RCLONE_CONFIG"
+
+      # Keep this path stable, so Restic can compare against the last snapshot.
+      staging=/var/lib/apps/backups/vikunja
+      rm -rf "$staging"
+      mkdir "$staging"
       vikunja_stopped=0
 
       cleanup() {
@@ -89,11 +111,22 @@
       docker start apps-vikunja-1
       vikunja_stopped=0
 
-      # A newly provisioned server initializes the repository automatically;
-      # existing repositories are left untouched.
-      restic cat config >/dev/null 2>&1 || restic init
-      restic backup --tag vikunja "$staging"
+      # Initialize only if the repository really does not exist (exit code 10),
+      # not on network or authentication errors.
+      rc=0
+      restic cat config >/dev/null || rc=$?
+      if [ "$rc" -eq 10 ]; then
+        restic init
+      elif [ "$rc" -ne 0 ]; then
+        exit "$rc"
+      fi
+
+      # Group by host and tag instead of by path, so retention keeps working
+      # even if the staging path changes.
+      restic backup --tag vikunja --group-by host,tags "$staging"
       restic forget --prune \
+        --tag vikunja \
+        --group-by host,tags \
         --keep-daily 7 \
         --keep-weekly 4 \
         --keep-monthly 12 \
