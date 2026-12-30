@@ -11,6 +11,7 @@ in
   "contabo-server/restic-s3.env.age".publicKeys = hosts ++ users;
   "contabo-server/restic-password.age".publicKeys = hosts ++ users;
   "contabo-server/rclone-gdrive.conf.age".publicKeys = hosts ++ users;
+  "contabo-server/telegram.env.age".publicKeys = hosts ++ users;
   "contabo-server/gh-token-tobiornot2b.age".publicKeys = hosts ++ users;
   "contabo-server/gh-token-omtomedical.age".publicKeys = hosts ++ users;
 

@@ -313,6 +313,16 @@ agenix -e contabo-server/restic-password.age
 `restic-password.age` contains only a long, unique repository password. Keep
 an offline recovery copy of that password.
 
+After every run, a Telegram bot reports the result: silently on success, with
+sound on failure. If the daily message is missing, the timer did not run or
+the server is down. The bot is configured in
+`secrets/contabo-server/telegram.env.age`:
+
+```dotenv
+TELEGRAM_BOT_TOKEN=...
+TELEGRAM_CHAT_ID=...
+```
+
 Useful commands on the server:
 
 ```bash

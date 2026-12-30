@@ -1,5 +1,30 @@
 { config, pkgs, ... }:
 
+let
+  # Runs after every backup, successful or not. Success is sent silently,
+  # failure with sound. A Telegram outage must never fail the backup itself.
+  # The URL goes through stdin, so the bot token does not show up in `ps`.
+  notifyTelegram = pkgs.writeShellScript "vikunja-backup-notify" ''
+    now="$(${pkgs.coreutils}/bin/date '+%d.%m.%Y %H:%M')"
+    if [ "$SERVICE_RESULT" = success ]; then
+      silent=true
+      text="✅ Vikunja-Backup erfolgreich ($now)"
+    else
+      silent=false
+      text="❌ Vikunja-Backup fehlgeschlagen ($now, $SERVICE_RESULT)"
+    fi
+
+    ${pkgs.curl}/bin/curl --config - \
+      --fail --silent --show-error --output /dev/null \
+      --max-time 10 --retry 5 \
+      --data-urlencode "chat_id=$TELEGRAM_CHAT_ID" \
+      --data-urlencode "text=$text" \
+      --data "disable_notification=$silent" \
+      <<< "url = \"https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/sendMessage\"" \
+      || echo "Telegram notification failed" >&2
+    exit 0
+  '';
+in
 {
   environment.systemPackages = [ pkgs.restic pkgs.rclone ];
 
@@ -31,6 +56,15 @@
   age.secrets."restic-password" = {
     file = ../../secrets/contabo-server/restic-password.age;
     path = "/run/agenix/restic-password";
+    owner = "root";
+    group = "root";
+    mode = "0400";
+  };
+
+  # TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID for backup notifications.
+  age.secrets."telegram.env" = {
+    file = ../../secrets/contabo-server/telegram.env.age;
+    path = "/run/agenix/telegram.env";
     owner = "root";
     group = "root";
     mode = "0400";
@@ -72,7 +106,12 @@
       CacheDirectory = "vikunja-backup";
       RuntimeDirectory = "vikunja-backup";
       RuntimeDirectoryMode = "0700";
-      EnvironmentFile = config.age.secrets."apps.env".path;
+      EnvironmentFile = [
+        config.age.secrets."apps.env".path
+        # Optional ("-"): a missing Telegram secret must not block backups.
+        "-${config.age.secrets."telegram.env".path}"
+      ];
+      ExecStopPost = notifyTelegram;
     };
 
     script = ''
