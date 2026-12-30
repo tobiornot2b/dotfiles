@@ -88,9 +88,6 @@
         opencode = import ./shells/opencode.nix {
           pkgs = devPkgs;
         };
-        pdf-spread = import ./shells/pdf-spread.nix {
-          pkgs = devPkgs;
-        };
       }
     );
 
