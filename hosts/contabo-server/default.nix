@@ -6,6 +6,17 @@ let
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ6yNUxV27Kg/MucDGJEE7GMySzNLvH7HK98DgX4gJY1 tobias.maede@gmail.com"
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ6hDIfFCmsCmX8dj+9CsZJpwYrJ2TohSkyL8IQnfxeU tobias.taschenberger@MN-EXLRFJ470Y77"
   ];
+  paseoDockerfile = pkgs.writeText "Dockerfile.paseo" ''
+    FROM ghcr.io/getpaseo/paseo:latest
+
+    # The base image already includes Git, curl and OpenSSH. Add GitHub CLI
+    # for PR-aware worktrees and Codex as the selected agent provider.
+    USER root
+    RUN apt-get update \
+      && apt-get install -y --no-install-recommends gh \
+      && rm -rf /var/lib/apt/lists/*
+    RUN npm install -g @openai/codex
+  '';
 in
 {
   imports = [
@@ -105,6 +116,12 @@ in
   # Docker
   virtualisation.docker.enable = true;
 
+  # Private network access for administrative services. The server must still
+  # be enrolled interactively after its first rebuild with `tailscale up`.
+  services.tailscale.enable = true;
+  networking.firewall.trustedInterfaces = [ "tailscale0" ];
+  networking.firewall.allowedUDPPorts = [ 41641 ];
+
   # Firewall: allow HTTP and HTTPS for Traefik
   networking.firewall.allowedTCPPorts = [
     80
@@ -124,6 +141,13 @@ in
     "d /var/lib/apps 0755 root root -"
     "d /var/lib/apps/vikunja 0755 root root -"
     "d /var/lib/apps/vikunja/files 0777 root root -"
+    "d /var/lib/apps/paseo 0750 root root -"
+    "d /var/lib/apps/paseo/home 0700 1000 1000 -"
+    "d /var/lib/apps/paseo/workspace 0750 1000 1000 -"
+    # Paseo and provider CLIs run as uid/gid 1000 in the container. `Z`
+    # corrects existing state too, including SQLite files created by Codex.
+    "Z /var/lib/apps/paseo/home 0700 1000 1000 -"
+    "Z /var/lib/apps/paseo/workspace 0750 1000 1000 -"
     "d /var/lib/apps/postgres 0755 root root -"
     "d /var/lib/apps/postgres/data 0777 root root -"
     "d /var/lib/apps/letsencrypt 0755 root root -"
@@ -155,6 +179,7 @@ in
 
   # Deploy Docker Compose file to /etc
   environment.etc."apps/docker-compose.yaml".source = ./server/docker-compose.yaml;
+  environment.etc."apps/Dockerfile.paseo".source = paseoDockerfile;
 
   # systemd service for containerized applications stack
   systemd.services.apps-compose = {
@@ -176,6 +201,7 @@ in
 
     restartTriggers = [
       ./server/docker-compose.yaml
+      paseoDockerfile
       config.age.secrets."apps.env".path
     ];
 
@@ -183,18 +209,51 @@ in
       Type = "oneshot";
       RemainAfterExit = true;
       WorkingDirectory = "/etc/apps";
+      # Paseo is network-reachable through Traefik. Refuse an activation that
+      # would otherwise launch it without the mandatory daemon password.
+      ExecStartPre = [
+        "${pkgs.systemd}/bin/systemd-tmpfiles --create --prefix=/var/lib/apps/paseo"
+        "${pkgs.gnugrep}/bin/grep -q '^PASEO_PASSWORD=.' ${config.age.secrets."apps.env".path}"
+      ];
 
       ExecStart =
         "${pkgs.docker-compose}/bin/docker-compose "
         + "--env-file ${config.age.secrets."apps.env".path} "
         + "-f /etc/apps/docker-compose.yaml "
-        + "up --detach --remove-orphans";
+        + "up --detach --build --remove-orphans";
 
       ExecStop =
         "${pkgs.docker-compose}/bin/docker-compose "
         + "--env-file ${config.age.secrets."apps.env".path} "
         + "-f /etc/apps/docker-compose.yaml "
         + "down";
+    };
+  };
+
+  # Tailscale Serve exposes Paseo only on the tailnet interface. HTTPS serves
+  # the bundled browser UI; the TCP forwarder is Paseo's native direct-client
+  # transport. Both proxy to the loopback-bound container and never expose it
+  # through the public interface or Traefik.
+  systemd.services.paseo-tailscale = {
+    description = "Expose Paseo privately through Tailscale Serve";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "tailscaled.service" "apps-compose.service" ];
+    requires = [ "tailscaled.service" "apps-compose.service" ];
+    partOf = [ "tailscaled.service" ];
+
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      Restart = "on-failure";
+      RestartSec = "30s";
+      ExecStart = [
+        "${pkgs.tailscale}/bin/tailscale serve --bg --https=443 http://127.0.0.1:6767"
+        "${pkgs.tailscale}/bin/tailscale serve --bg --tcp=6767 tcp://127.0.0.1:6767"
+      ];
+      ExecStop = [
+        "${pkgs.tailscale}/bin/tailscale serve --tcp=6767 off"
+        "${pkgs.tailscale}/bin/tailscale serve --https=443 off"
+      ];
     };
   };
 
