@@ -87,7 +87,7 @@ Internet (HTTPS on port 443)
 
 Environment variables are encrypted using **agenix** (age encryption) with:
 - Server SSH host key
-- User SSH key
+- User SSH keys (at least two, so losing one does not lock you out)
 
 **Encrypted file**: `secrets/contabo-server/apps.env.age`
 
@@ -151,6 +151,26 @@ git push
 # Deploy on server
 cd ~/.dotfiles && git pull && sudo nixos-rebuild switch --flake .#contabo-server
 ```
+
+### Unlocking the Disk After a Reboot
+
+The root disk is LUKS-encrypted. The initrd runs an SSH server on port 2222 until
+the disk is unlocked:
+
+```bash
+ssh -t -p 2222 root@62.84.178.194 systemd-tty-ask-password-agent
+```
+
+Expected host key: `SHA256:L9jWxiruEv57Q/pQK9TF9ke+Gd/9paiGTR+0ZqLJz1Y`. If SSH
+reports a different one, do not enter the passphrase.
+
+The Contabo VNC console shows the same prompt and remains the fallback (US keyboard
+layout).
+
+This host key is stored unencrypted in `/boot`, so it is a dedicated key. The
+regular host key must never be used here, because it decrypts the agenix secrets.
+Encrypted copies of both keys are in `secrets/contabo-server/` for reinstalls, see
+the nixos-anywhere section in the top-level `README.md`.
 
 ### Enabling Paseo
 

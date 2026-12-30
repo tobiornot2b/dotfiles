@@ -146,7 +146,36 @@ printf '<your-secure-passphrase>' > /tmp/contabo-luks-key
 chmod 600 /tmp/contabo-luks-key
 ```
 
-#### 4. Run nixos-anywhere
+#### 4. Prepare the SSH host keys (contabo-server)
+
+Two host keys must be in place **before** the installation:
+
+- the regular host key: agenix decrypts the server secrets with it
+- the initrd host key: the bootloader installation fails without it
+
+Both are stored encrypted in `secrets/contabo-server/`. Decrypting them needs one
+of the user keys listed in `secrets/secrets.nix`.
+
+```bash
+cd ~/.dotfiles/secrets
+EXTRA=$(mktemp -d)
+mkdir -p "$EXTRA/etc/ssh" "$EXTRA/etc/secrets/initrd"
+chmod 755 "$EXTRA" "$EXTRA/etc" "$EXTRA/etc/ssh"
+chmod 700 "$EXTRA/etc/secrets" "$EXTRA/etc/secrets/initrd"
+
+# Without agenix installed: nix run github:ryantm/agenix -- -d ...
+(umask 077
+ agenix -d contabo-server/ssh-host-key.age > "$EXTRA/etc/ssh/ssh_host_ed25519_key"
+ agenix -d contabo-server/initrd-ssh-host-key.age > "$EXTRA/etc/secrets/initrd/ssh_host_ed25519_key")
+
+# Both must print a fingerprint
+ssh-keygen -lf "$EXTRA/etc/ssh/ssh_host_ed25519_key"
+ssh-keygen -lf "$EXTRA/etc/secrets/initrd/ssh_host_ed25519_key"
+```
+
+Run the next step in the same shell and delete `$EXTRA` afterwards.
+
+#### 5. Run nixos-anywhere
 
 ```bash
 cd ~/.dotfiles
@@ -164,8 +193,11 @@ The remote path must match the `keyFile` value in `disko.nix`.
 ```bash
 nix run github:nix-community/nixos-anywhere -- \
   --flake .#contabo-server \
+  --extra-files "$EXTRA" \
   --disk-encryption-keys /tmp/contabo-luks-key /tmp/contabo-luks-key \
   root@62.84.178.194
+
+rm -rf "$EXTRA" /tmp/contabo-luks-key
 ```
 
 The process will:
@@ -175,10 +207,16 @@ The process will:
 4. Install the NixOS system closure
 5. Install GRUB and reboot
 
-#### 5. First boot and LUKS unlock
+#### 6. First boot and LUKS unlock
 
 After the reboot nixos-anywhere triggers, the system will pause at the LUKS
-unlock prompt — there is no remote way to enter this on first boot.
+unlock prompt. On contabo-server, unlock it over SSH (initrd, port 2222):
+
+```bash
+ssh -t -p 2222 root@62.84.178.194 systemd-tty-ask-password-agent
+```
+
+Fallback, or for hosts without initrd SSH:
 
 1. **Open the Contabo VNC/KVM console** (Contabo control panel → KVM)
 2. **Wait for the prompt:** `Please enter passphrase for disk ... (cryptroot):`
@@ -186,11 +224,12 @@ unlock prompt — there is no remote way to enter this on first boot.
 4. The system completes boot; SSH becomes available again
 
 > Without the LUKS passphrase the system cannot boot. This is by design.
-> For unattended reboots, consider setting up initrd SSH or Clevis/Tang.
+> For fully unattended reboots, consider Clevis/Tang.
 
-#### 6. First SSH connection after install
+#### 7. First SSH connection after install
 
-The host key has changed (new NixOS install). Remove the old entry and connect:
+With `--extra-files` the host key stays the same; log in as `tobias` on
+contabo-server. Otherwise the host key has changed (new NixOS install). Remove the old entry and connect:
 
 ```bash
 ssh-keygen -R <TARGET_IP>
@@ -203,7 +242,7 @@ Or accept the new key in one step:
 ssh -o StrictHostKeyChecking=accept-new root@<TARGET_IP>
 ```
 
-#### 7. Verify the installation
+#### 8. Verify the installation
 
 ```bash
 hostnamectl

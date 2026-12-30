@@ -35,6 +35,30 @@ in
   boot.loader.grub.useOSProber = false;
   boot.kernelPackages = pkgs.linuxPackages_latest;
 
+  # Remote LUKS unlock: a small SSH server in the initrd, reachable on port 2222
+  # until the root disk is unlocked. The VNC console prompt keeps working too.
+  #   ssh -t -p 2222 root@62.84.178.194 systemd-tty-ask-password-agent
+  # The host key ends up unencrypted in /boot, so it must be a dedicated key,
+  # NEVER the regular one (that one decrypts the agenix secrets). It has to exist
+  # before the bootloader is installed; see README.md for reinstalls.
+  boot.initrd.network = {
+    enable = true;
+    # Stage 2 sets up the static address itself; hand over a clean interface.
+    flushBeforeStage2 = true;
+    ssh = {
+      enable = true;
+      port = 2222;
+      authorizedKeys = adminSshKeys;
+      hostKeys = [ "/etc/secrets/initrd/ssh_host_ed25519_key" ];
+    };
+  };
+  # Keep in sync with networking.interfaces.eth0 / defaultGateway below.
+  boot.initrd.systemd.network.networks."10-wan" = {
+    matchConfig.Driver = "virtio_net";
+    address = [ "62.84.178.194/20" ];
+    routes = [ { Gateway = "62.84.176.1"; } ];
+  };
+
   # Hostname
   networking.hostName = "contabo-server";
 
