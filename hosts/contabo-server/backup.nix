@@ -28,10 +28,6 @@ in
 {
   environment.systemPackages = [ pkgs.restic pkgs.rclone ];
 
-  systemd.tmpfiles.rules = [
-    "d /var/lib/apps/backups 0700 root root -"
-  ];
-
   # Google Drive access (OAuth client and token, scope drive.file) for the
   # encrypted, off-site Restic repository. The repository password is
   # deliberately kept in a separate secret file.
@@ -78,21 +74,19 @@ in
     description = "Back up Vikunja to the encrypted Restic repository on Google Drive";
 
     after = [
-      "docker.service"
-      "apps-compose.service"
+      "postgresql.target"
+      "vikunja.service"
       "network-online.target"
       "agenix-identity.service"
       "agenix.service"
     ];
 
-    requires = [
-      "docker.service"
-      "apps-compose.service"
-    ];
+    # Not vikunja.service: the script stops it, which would stop this unit too.
+    requires = [ "postgresql.target" ];
 
     wants = [ "network-online.target" ];
 
-    path = with pkgs; [ docker restic rclone rsync coreutils ];
+    path = with pkgs; [ config.services.postgresql.package restic rclone rsync coreutils util-linux ];
 
     environment = {
       RESTIC_REPOSITORY = "rclone:gdrive:backups/contabo-server/vikunja";
@@ -106,8 +100,9 @@ in
       CacheDirectory = "vikunja-backup";
       RuntimeDirectory = "vikunja-backup";
       RuntimeDirectoryMode = "0700";
+      StateDirectory = "vikunja-backup";
+      StateDirectoryMode = "0700";
       EnvironmentFile = [
-        config.age.secrets."apps.env".path
         # Optional ("-"): a missing Telegram secret must not block backups.
         "-${config.age.secrets."telegram.env".path}"
       ];
@@ -123,31 +118,30 @@ in
       install -m 0600 ${config.age.secrets."rclone-gdrive.conf".path} "$RCLONE_CONFIG"
 
       # Keep this path stable, so Restic can compare against the last snapshot.
-      staging=/var/lib/apps/backups/vikunja
+      staging="$STATE_DIRECTORY/vikunja"
       rm -rf "$staging"
       mkdir "$staging"
       vikunja_stopped=0
 
       cleanup() {
         if [ "$vikunja_stopped" -eq 1 ]; then
-          docker start apps-vikunja-1 >/dev/null 2>&1 || true
+          systemctl start vikunja.service || true
         fi
         rm -rf "$staging"
       }
       trap cleanup EXIT
 
-      docker stop --time 30 apps-vikunja-1
       vikunja_stopped=1
+      systemctl stop vikunja.service
 
-      docker exec apps-postgres-1 \
-        pg_dump --username "$POSTGRES_USER" --format=custom \
-        --file /tmp/vikunja.pg.dump "$VIKUNJA_DATABASE_NAME"
-      docker cp apps-postgres-1:/tmp/vikunja.pg.dump "$staging/vikunja.pg.dump"
-      docker exec apps-postgres-1 rm /tmp/vikunja.pg.dump
+      runuser -u postgres -- pg_dump --format=custom \
+        ${config.services.vikunja.database.database} > "$staging/vikunja.pg.dump"
 
-      rsync -a /var/lib/apps/vikunja/files/ "$staging/files/"
+      if [ -d /var/lib/vikunja/files ]; then
+        rsync -a /var/lib/vikunja/files/ "$staging/files/"
+      fi
 
-      docker start apps-vikunja-1
+      systemctl start vikunja.service
       vikunja_stopped=0
 
       # Initialize only if the repository really does not exist (exit code 10),

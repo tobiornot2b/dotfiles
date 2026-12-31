@@ -12,6 +12,8 @@ in
     ./hardware-configuration.nix
     ./disko.nix
     ./backup.nix
+    ./traefik.nix
+    ./vikunja.nix
   ];
 
   nixpkgs.config.allowUnfree = true;
@@ -90,12 +92,12 @@ in
   # emergency access without hunting down keys again; inert while "no".
   users.users.root.openssh.authorizedKeys.keys = adminSshKeys;
 
-  # Unprivileged admin user: sudo (wheel) + docker group, key-only login.
+  # Unprivileged admin user: sudo (wheel), key-only login.
   # No password is set anywhere on this host, so sudo trusts the SSH key
   # that got you in rather than prompting for a password you don't have.
   users.users.tobias = {
     isNormalUser = true;
-    extraGroups = [ "wheel" "docker" ];
+    extraGroups = [ "wheel" ];
     openssh.authorizedKeys.keys = adminSshKeys;
   };
   security.sudo.wheelNeedsPassword = false;
@@ -118,16 +120,11 @@ in
     netcat
     curl
     wget
-    docker
-    docker-compose
     claude-code
     codex
     nono
     nodejs_24 # latest Node.js major (bundles npm)
   ];
-
-  # Docker
-  virtualisation.docker.enable = true;
 
   # Private network access for administrative services. The server must still
   # be enrolled interactively after its first rebuild with `tailscale up`.
@@ -135,35 +132,12 @@ in
   networking.firewall.trustedInterfaces = [ "tailscale0" ];
   networking.firewall.allowedUDPPorts = [ 41641 ];
 
-  # Firewall: allow HTTP and HTTPS for Traefik
-  networking.firewall.allowedTCPPorts = [
-    80
-    443
-  ];
-
-  # Use the nftables firewall backend — required for extraInputRules below.
+  # Use the nftables firewall backend.
   networking.nftables.enable = true;
-
-  # Allow containers on the Docker bridge network to reach these host ports.
-  networking.firewall.extraInputRules = ''
-    ip saddr 172.18.0.0/16 tcp dport { 9000, 9010, 8080 } accept
-  '';
-
-  # Create directories for containerized applications
-  systemd.tmpfiles.rules = [
-    "d /var/lib/apps 0755 root root -"
-    "d /var/lib/apps/vikunja 0755 root root -"
-    "d /var/lib/apps/vikunja/files 0777 root root -"
-    "d /var/lib/apps/postgres 0755 root root -"
-    "d /var/lib/apps/postgres/data 0777 root root -"
-    "d /var/lib/apps/letsencrypt 0755 root root -"
-    "f /var/lib/apps/letsencrypt/acme.json 0600 root root -"
-  ];
 
   # agenix secrets
   age.secrets."apps.env" = {
     file = ../../secrets/contabo-server/apps.env.age;
-    path = "/var/lib/apps/.env";
     owner = "root";
     group = "root";
     mode = "0600";
@@ -181,50 +155,6 @@ in
     owner = "tobias";
     group = "root";
     mode = "0400";
-  };
-
-  # Deploy Docker Compose file to /etc
-  environment.etc."apps/docker-compose.yaml".source = ./server/docker-compose.yaml;
-
-  # systemd service for containerized applications stack
-  systemd.services.apps-compose = {
-    description = "Docker Compose applications stack";
-
-    wantedBy = [ "multi-user.target" ];
-
-    after = [
-      "docker.service"
-      "network-online.target"
-      "agenix-identity.service"
-      "agenix.service"
-    ];
-
-    wants = [
-      "docker.service"
-      "network-online.target"
-    ];
-
-    restartTriggers = [
-      ./server/docker-compose.yaml
-      config.age.secrets."apps.env".path
-    ];
-
-    serviceConfig = {
-      Type = "oneshot";
-      RemainAfterExit = true;
-      WorkingDirectory = "/etc/apps";
-      ExecStart =
-        "${pkgs.docker-compose}/bin/docker-compose "
-        + "--env-file ${config.age.secrets."apps.env".path} "
-        + "-f /etc/apps/docker-compose.yaml "
-        + "up --detach --remove-orphans";
-
-      ExecStop =
-        "${pkgs.docker-compose}/bin/docker-compose "
-        + "--env-file ${config.age.secrets."apps.env".path} "
-        + "-f /etc/apps/docker-compose.yaml "
-        + "down";
-    };
   };
 
   # Enable Nix flakes

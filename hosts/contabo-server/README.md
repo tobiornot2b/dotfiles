@@ -1,51 +1,33 @@
 # Contabo Server Configuration
 
-NixOS-managed containerized application stack running on a Contabo VPS at `62.84.178.194`.
+Services running on a Contabo VPS at `62.84.178.194`, managed entirely with native
+NixOS modules (no Docker).
 
 ## Architecture Overview
 
 ```
 Internet (HTTPS on port 443)
          ↓
-    Traefik (Reverse Proxy)
-    apps-traefik-1
+    Traefik (reverse proxy)      62.84.178.194:80/443
          ↓
-    Vikunja (Todo App)
-    apps-vikunja-1
+    Vikunja (todo app)           127.0.0.1:3456
          ↓
-    PostgreSQL (Database)
-    apps-postgres-1
-    (port 5432, internal only)
+    PostgreSQL 18                /run/postgresql (Unix socket)
 ```
 
-### Service Interaction Flow
+- **Traefik** (`traefik.nix`) redirects HTTP to HTTPS and manages the Let's Encrypt
+  certificates in `/var/lib/traefik/acme.json`. It binds only to the public IP, so
+  Tailscale Serve can use port 443 on the tailnet IP.
+- **Vikunja** (`vikunja.nix`) listens on loopback only. Its Traefik route is defined
+  in the same file. Attachments are stored in `/var/lib/vikunja/files/`.
+- **PostgreSQL** (`vikunja.nix`) uses peer authentication: the service user
+  `vikunja` maps to the role `vikunja`, so there is no database password. Data is
+  stored in `/var/lib/postgresql/18/`.
 
-1. **Traefik** (`apps-traefik-1`)
-   - Reverse proxy and ingress controller
-   - Listens on ports 80 (HTTP) and 443 (HTTPS)
-   - Automatically handles Let's Encrypt certificate renewal
-   - Routes incoming traffic to backend services based on hostname
-   - Connects to both `web` (public) and `backend` (internal) networks
-   - Discovers services via Docker provider on the `backend` network
-   - Forwards requests to Vikunja at internal hostname `vikunja` (via `backend` network)
-   - Certificate stored in `/var/lib/apps/letsencrypt/acme.json`
-
-2. **Vikunja** (`apps-vikunja-1`)
-   - Todo/task management application
-   - **Only on `backend` network** (not exposed to public `web` network)
-   - Receives requests **only from Traefik** (cannot be accessed directly)
-   - Connects to PostgreSQL at internal hostname `postgres` (port 5432)
-   - Stores uploaded files in `/var/lib/apps/vikunja/files/`
-   - Database credentials passed via environment variables from agenix
-
-3. **PostgreSQL** (`apps-postgres-1`)
-   - Relational database backend
-   - Only on `backend` network (marked `internal: true`, completely isolated)
-   - Listens on port 5432 (internal Docker network only, not exposed to internet)
-   - Data persisted in `/var/lib/apps/postgres/data/`
-   - Health checks verify database connectivity
-   - Credentials managed via agenix secrets
-
+Versions come from the `nixpkgs` input in `flake.lock`. `nix flake update` therefore
+also updates Vikunja, which can migrate its database. Going back to an older version
+needs a backup. PostgreSQL is pinned to a major version, because major upgrades need
+a manual migration.
 
 ## Deployment & Reproducibility
 
@@ -56,9 +38,6 @@ Internet (HTTPS on port 443)
   - Hardware configuration (via `hardware-configuration.nix`)
   - Networking (static IPv4, DNS, firewall)
   - SSH key management (root login via key only)
-  - Docker and Docker Compose installation
-  - systemd service for application stack
-  - Directory creation and permissions
   - Secrets management via agenix
 
 - **`disko.nix`** - Storage layout (GPT, BIOS boot partition, root filesystem)
@@ -67,13 +46,11 @@ Internet (HTTPS on port 443)
 
 - **`home.nix`** - User configuration for root account
 
-- **`server/docker-compose.yaml`** - Container definitions
-  - Uses generic service names (`apps-traefik-1`, `apps-postgres-1`, `apps-vikunja-1`)
-  - Enables easy addition of future services
-  - Networks:
-    - `web` - Public-facing (Traefik only)
-    - `apps` - Internal service-to-service communication
-    - No direct internet access for database or app
+- **`traefik.nix`** - Reverse proxy and certificates
+
+- **`vikunja.nix`** - Vikunja, its database and its route
+
+- **`backup.nix`** - Nightly Vikunja backup
 
 ### Secrets Management
 
@@ -85,16 +62,12 @@ Environment variables are encrypted using **agenix** (age encryption) with:
 
 **Decryption flow**:
 1. During `nixos-rebuild switch`, agenix decrypts the encrypted file
-2. Secret is written to `/var/lib/apps/.env` with restricted permissions (0600)
-3. systemd service `apps-compose` waits for agenix secrets before starting
-4. Docker Compose loads environment variables from decrypted file
+2. Secret is written to `/run/agenix/apps.env` with restricted permissions (0600)
+3. systemd passes it to the services as `EnvironmentFile`
 
 **Contains**:
-- `POSTGRES_PASSWORD` - Database password
-- `POSTGRES_DB` - Database name
-- `POSTGRES_USER` - Database user
-- `TRAEFIK_*` - Traefik configuration
-- `VIKUNJA_*` - Vikunja application settings
+- `VIKUNJA_SERVICE_JWTSECRET` - signs Vikunja sessions
+- `ACME_EMAIL` - Let's Encrypt account, substituted into the Traefik config
 
 ## Deployment Steps
 
@@ -119,13 +92,11 @@ git pull
 sudo nixos-rebuild switch --flake .#contabo-server
 
 # Check service status
-sudo systemctl status apps-compose
+systemctl status vikunja traefik postgresql
 
-# View container logs
-docker ps
-docker logs apps-vikunja-1
-docker logs apps-postgres-1
-docker logs apps-traefik-1
+# View logs
+journalctl -u vikunja -n 50
+journalctl -u traefik -n 50
 ```
 
 ### Editing Secrets
@@ -174,17 +145,11 @@ sudo tailscale up
 ## Directory Structure
 
 ```
-/var/lib/apps/
-├── .env                      (agenix-managed, symlink to /run/agenix/apps.env)
-├── vikunja/
-│   └── files/               (uploaded files, 0777 permissions for container)
-├── postgres/
-│   └── data/                (database files, 0777 permissions for container)
-└── letsencrypt/
-    └── acme.json            (Let's Encrypt certificates, 0600 permissions)
-
-/etc/apps/
-└── docker-compose.yaml      (deployed from ./server/docker-compose.yaml)
+/var/lib/
+├── postgresql/18/            (database files)
+├── traefik/acme.json         (Let's Encrypt certificates, 0600)
+├── vikunja/files/            (attachments, symlink into /var/lib/private)
+└── vikunja-backup/           (staging directory during a backup)
 ```
 
 ## Networking
@@ -192,26 +157,11 @@ sudo tailscale up
 ### Firewall Rules
 - **Port 80** (HTTP) - allowed, redirects to HTTPS via Traefik
 - **Port 443** (HTTPS) - allowed, Traefik serves certificates
-- **Port 5432** (PostgreSQL) - **NOT exposed** to internet (internal only)
+- **Port 5432** (PostgreSQL) - **NOT exposed**, Vikunja uses the Unix socket
 
 ### DNS
 - Domain: `todo.tobiornot2b.com` → `62.84.178.194`
 - Nameservers: `195.179.224.53`, `209.126.15.53` (Contabo DNS)
-
-### Internal Docker Networks
-
-The service architecture uses two separate Docker networks for security:
-
-- **`web` (apps-web)** - Public-facing network
-  - Only Traefik listens to ports 80 and 443
-  - Receives all internet traffic
-  - **Isolated from application services**
-
-- **`backend` (apps-backend)** - Internal application network
-  - Marked `internal: true` - cannot access internet
-  - Traefik, Vikunja, and PostgreSQL communicate here
-  - **Security guarantee**: No container on this network can be directly accessed from internet
-  - Traefik bridges both networks, routing public traffic to backend services
 
 ## Maintenance
 
@@ -225,11 +175,8 @@ ssh tobias@62.84.178.194
 htop
 iotop
 
-# View container status
-docker ps -a
-
 # Check service logs
-sudo journalctl -u apps-compose -f
+journalctl -u vikunja -u traefik -u postgresql -f
 
 # Test connectivity to Vikunja
 curl https://todo.tobiornot2b.com
@@ -306,30 +253,29 @@ restic check
 restic restore latest --tag vikunja --target /root/vikunja-restore
 ```
 
+The snapshot contains `vikunja.pg.dump` and `files/`. To load the dump into the
+database (this replaces all current data):
+
+```bash
+systemctl stop vikunja
+runuser -u postgres -- dropdb vikunja
+runuser -u postgres -- createdb --owner=vikunja vikunja
+runuser -u postgres -- pg_restore --no-owner --role=vikunja --exit-on-error \
+  --dbname=vikunja < /path/to/vikunja.pg.dump
+systemctl start vikunja
+```
+
 ### Certificate Renewal
 
-Traefik automatically renews Let's Encrypt certificates 30 days before expiration. Certificate status is visible in `/var/lib/apps/letsencrypt/acme.json`. No manual intervention needed.
+Traefik automatically renews Let's Encrypt certificates 30 days before expiration. Certificate status is visible in `/var/lib/traefik/acme.json`. No manual intervention needed.
 
-## Scalability
+## Adding a Service
 
-The setup is designed for future expansion:
-
-1. **Add new services**: Extend `server/docker-compose.yaml` with new container definitions
-2. **Add new secrets**: Update `secrets/contabo-server/apps.env.age` and reference in compose file
-3. **Add new routes**: Configure Traefik labels in compose file for additional hostnames
-
-Example: Adding a second application (e.g., `api.tobiornot2b.com`):
-```yaml
-# In docker-compose.yaml
-  my-api:
-    image: my-api:latest
-    networks:
-      - apps
-    labels:
-      - "traefik.enable=true"
-      - "traefik.http.routers.api.rule=Host(`api.tobiornot2b.com`)"
-      - "traefik.http.services.api.loadbalancer.server.port=8000"
-```
+1. Create `<service>.nix` next to `vikunja.nix` and import it in `default.nix`.
+   Prefer the native NixOS module.
+2. Bind the service to `127.0.0.1` and add its Traefik route in the same file with
+   `services.traefik.dynamicConfigOptions.http`.
+3. Add secrets with agenix, one file per service.
 
 ## Flake Integration
 
@@ -353,11 +299,9 @@ contabo-server = lib.nixosSystem rec {
 
 | Issue | Solution |
 |-------|----------|
-| Container won't start after rebuild | Check `sudo systemctl status apps-compose` and `sudo journalctl -u apps-compose -n 50` |
-| Database connection refused | Verify PostgreSQL is healthy: `docker ps` (should show `healthy`) and check `.env` credentials |
-| HTTPS certificate expired | Traefik handles renewal automatically; check `/var/lib/apps/letsencrypt/acme.json` permissions (should be 0600) |
-| Vikunja can't access database | Ensure `postgres` hostname resolves in `apps` network; check container network: `docker inspect apps-vikunja-1` |
-| Permission denied on uploaded files | Ensure `/var/lib/apps/vikunja/files` has 0777 permissions: `sudo chmod 777 /var/lib/apps/vikunja/files` |
+| Service won't start after rebuild | `systemctl status <service>` and `journalctl -u <service> -n 50` |
+| Vikunja can't access database | `systemctl status postgresql` and `sudo -u postgres psql -l` (`vikunja` must own the `vikunja` database) |
+| HTTPS certificate expired | Renewal is automatic; check `journalctl -u traefik`. `/var/lib/traefik/acme.json` must be 0600 and owned by `traefik` |
 
 ## Contact & Support
 
