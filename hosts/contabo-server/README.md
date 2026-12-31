@@ -8,7 +8,7 @@ NixOS modules (no Docker).
 ```
 Tailnet device (HTTPS on port 443)
          ↓
-    Tailscale Serve              https://contabo-server.tailde2048.ts.net
+    Tailscale Service svc:todo   https://todo.tailde2048.ts.net
          ↓
     Vikunja (todo app)           127.0.0.1:3456
          ↓
@@ -17,8 +17,9 @@ Tailnet device (HTTPS on port 443)
 
 Nothing but SSH is reachable from the internet.
 
-- **Tailscale Serve** (`vikunja-tailscale` in `vikunja.nix`) terminates HTTPS on the
-  tailnet IP and renews the certificate itself.
+- **Tailscale Service** `svc:todo` (`vikunja-tailscale` in `vikunja.nix`) terminates
+  HTTPS and renews the certificate itself. Services are defined in the Tailscale admin
+  console. The host needs the tag `tag:server` and an approval for each service.
 - **Vikunja** (`vikunja.nix`) listens on loopback only. Attachments are stored in `/var/lib/vikunja/files/`.
 - **PostgreSQL** (`vikunja.nix`) uses peer authentication: the service user
   `vikunja` maps to the role `vikunja`, so there is no database password. Data is
@@ -46,7 +47,7 @@ a manual migration.
 
 - **`home.nix`** - User configuration for root account
 
-- **`vikunja.nix`** - Vikunja, its database and its Tailscale Serve endpoint
+- **`vikunja.nix`** - Vikunja, its database and its Tailscale Service
 
 - **`backup.nix`** - Nightly Vikunja backup
 
@@ -133,7 +134,8 @@ the nixos-anywhere section in the top-level `README.md`.
 
 ### Tailscale
 
-After a reinstall, enroll the host in the tailnet once:
+After a reinstall, enroll the host in the tailnet once. Then assign `tag:server` and
+approve it for its services in the admin console:
 
 ```bash
 sudo tailscale up
@@ -153,11 +155,11 @@ sudo tailscale up
 ### Firewall Rules
 - **Port 22** (SSH) - allowed, key only
 - **Port 41641/udp** (Tailscale) - allowed
-- **Ports 80 and 443** - closed on the public IP, Tailscale Serve uses 443 on the tailnet IP
+- **Ports 80 and 443** - closed, HTTPS is only served inside the tailnet
 - **Port 5432** (PostgreSQL) - **NOT exposed**, Vikunja uses the Unix socket
 
 ### DNS
-- `contabo-server.tailde2048.ts.net` → tailnet IP, through MagicDNS
+- `todo.tailde2048.ts.net` → virtual IP of the Tailscale Service, through MagicDNS
 - Nameservers: `195.179.224.53`, `209.126.15.53` (Contabo DNS)
 
 ## Maintenance
@@ -175,8 +177,8 @@ iotop
 # Check service logs
 journalctl -u vikunja -u postgresql -f
 
-# Test connectivity to Vikunja
-curl https://contabo-server.tailde2048.ts.net
+# Test Vikunja locally (use https://todo.tailde2048.ts.net from a tailnet device)
+curl http://127.0.0.1:3456/api/v1/info
 ```
 
 ### Google Drive Backup Prerequisites
@@ -266,8 +268,9 @@ systemctl start vikunja
 
 1. Create `<service>.nix` next to `vikunja.nix` and import it in `default.nix`.
    Prefer the native NixOS module.
-2. Bind the service to `127.0.0.1` and expose it with its own Tailscale Serve unit, as
-   in `vikunja.nix`. Port 443 is taken, so use another one, e.g. `--https=8443`.
+2. Bind the service to `127.0.0.1`. Define a Tailscale Service (`tcp:443`) in the admin
+   console and advertise it with its own systemd unit, as in `vikunja.nix`. Approve
+   this host for it after the first deployment.
 3. Add secrets with agenix, one file per service.
 
 ## Flake Integration

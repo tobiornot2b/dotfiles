@@ -1,8 +1,8 @@
 { config, lib, pkgs, ... }:
 
 let
-  # Only resolvable and reachable inside the tailnet.
-  domain = "contabo-server.tailde2048.ts.net";
+  # Tailscale Service, only resolvable and reachable inside the tailnet.
+  domain = "todo.tailde2048.ts.net";
   cfg = config.services.vikunja;
 in
 {
@@ -46,7 +46,7 @@ in
   # Tailscale Service: own name and certificate inside the tailnet. It has to be
   # defined in the admin console, and this host approved for it. The NixOS module
   # (services.tailscale.serve) cannot serve HTTPS for a plain HTTP backend.
-  systemd.services.vikunja-tailscale-service = {
+  systemd.services.vikunja-tailscale = {
     description = "Expose Vikunja privately as Tailscale Service svc:todo";
     wantedBy = [ "multi-user.target" ];
     after = [ "tailscaled.service" ];
@@ -61,26 +61,6 @@ in
       RestartSec = "30s";
       ExecStart = "${lib.getExe config.services.tailscale.package} serve --bg --service=svc:todo --https=443 http://${cfg.address}:${toString cfg.port}";
       ExecStop = "${lib.getExe config.services.tailscale.package} serve clear svc:todo";
-    };
-  };
-
-  # Tailscale Serve terminates HTTPS on the tailnet IP and manages the
-  # certificate. Nothing is published on the public interface.
-  systemd.services.vikunja-tailscale = {
-    description = "Expose Vikunja privately through Tailscale Serve";
-    wantedBy = [ "multi-user.target" ];
-    after = [ "tailscaled.service" ];
-    requires = [ "tailscaled.service" ];
-    partOf = [ "tailscaled.service" ];
-
-    serviceConfig = {
-      Type = "oneshot";
-      RemainAfterExit = true;
-      # tailscaled may not be logged in and online yet right after boot.
-      Restart = "on-failure";
-      RestartSec = "30s";
-      ExecStart = "${lib.getExe config.services.tailscale.package} serve --bg --https=443 http://${cfg.address}:${toString cfg.port}";
-      ExecStop = "${lib.getExe config.services.tailscale.package} serve --https=443 off";
     };
   };
 }

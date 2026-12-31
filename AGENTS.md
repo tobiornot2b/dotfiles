@@ -120,7 +120,7 @@ The Contabo VPS (`62.84.178.194`) runs its services as native NixOS modules (no 
 ```
 Tailnet device (HTTPS on port 443)
          ↓
-    Tailscale Serve — contabo-server.tailde2048.ts.net
+    Tailscale Service svc:todo — todo.tailde2048.ts.net
          ↓
     Vikunja (Todo App) — 127.0.0.1:3456
          ↓
@@ -129,12 +129,12 @@ Tailnet device (HTTPS on port 443)
 
 **Key files**:
 - `hosts/contabo-server/default.nix` — System configuration, agenix secrets
-- `hosts/contabo-server/vikunja.nix` — Vikunja, PostgreSQL and the Tailscale Serve endpoint
+- `hosts/contabo-server/vikunja.nix` — Vikunja, PostgreSQL and its Tailscale Service
 - `hosts/contabo-server/backup.nix` — Nightly encrypted Vikunja backup
 - `secrets/contabo-server/apps.env.age` — Encrypted environment variables
 - `hosts/contabo-server/README.md` — Full architecture and operations guide
 
-**Security guarantee**: Only SSH is reachable from the internet. Services bind to loopback, never to `0.0.0.0`, and are exposed through Tailscale Serve.
+**Security guarantee**: Only SSH is reachable from the internet. Services bind to loopback, never to `0.0.0.0`, and are exposed as Tailscale Services (defined and approved in the Tailscale admin console).
 
 **Updates**: Versions come from `flake.lock`. `nix flake update` also updates Vikunja, which can migrate its database. Take a backup first (`sudo systemctl start vikunja-backup`).
 
@@ -178,7 +178,7 @@ ssh tobias@62.84.178.194 'cd ~/.dotfiles && git pull && sudo nixos-rebuild switc
 
 3. **Add or change services** — One file per service in `hosts/contabo-server/`, imported in `default.nix`
    - Prefer native NixOS modules over containers
-   - Bind to `127.0.0.1` and define the Tailscale Serve unit in the same file (see `vikunja.nix`)
+   - Bind to `127.0.0.1` and advertise a Tailscale Service from the same file (see `vikunja.nix`)
 
 4. **Add new secrets** — Edit `secrets/contabo-server/apps.env.age`
    ```bash
@@ -197,7 +197,7 @@ ssh tobias@62.84.178.194 'cd ~/.dotfiles && git pull && sudo nixos-rebuild switc
    ```bash
    # After deployment, verify via SSH
    ssh tobias@62.84.178.194 'systemctl status vikunja vikunja-tailscale postgresql'
-   ssh tobias@62.84.178.194 'curl -I https://contabo-server.tailde2048.ts.net'
+   ssh tobias@62.84.178.194 'curl -s http://127.0.0.1:3456/api/v1/info'
    ```
 
 7. **Don't assume running locally** — When writing scripts or commands:
