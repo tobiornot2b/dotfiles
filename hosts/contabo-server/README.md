@@ -13,6 +13,14 @@ Tailnet device (HTTPS on port 443)
     Vikunja (todo app)           127.0.0.1:3456
          ↓
     PostgreSQL 18                /run/postgresql (Unix socket)
+
+Tailnet device (HTTPS on port 443)
+         ↓
+    Tailscale Service svc:time   https://time.tailde2048.ts.net
+         ↓
+    nginx + PHP-FPM: Kimai       127.0.0.1:8001
+         ↓
+    MariaDB 11.4                 /run/mysqld (Unix socket)
 ```
 
 Nothing but SSH is reachable from the internet.
@@ -25,10 +33,15 @@ Nothing but SSH is reachable from the internet.
   `vikunja` maps to the role `vikunja`, so there is no database password. Data is
   stored in `/var/lib/postgresql/18/`.
 
+- **Kimai** (`kimai.nix`, time tracking) is served by nginx on loopback and advertised as
+  `svc:time` by `kimai-tailscale`. State is stored in `/var/lib/kimai/time.tailde2048.ts.net/`.
+- **MariaDB** (`kimai.nix`) exists only for Kimai, which does not support PostgreSQL. It
+  has no TCP listener, and users log in through the Unix socket without a password.
+
 Versions come from the `nixpkgs` input in `flake.lock`. `nix flake update` therefore
-also updates Vikunja, which can migrate its database. Going back to an older version
-needs a backup. PostgreSQL is pinned to a major version, because major upgrades need
-a manual migration.
+also updates Vikunja and Kimai, which can migrate their databases. Going back to an older
+version needs a backup. PostgreSQL and MariaDB are pinned to a major version, because
+major upgrades need a manual migration.
 
 ## Deployment & Reproducibility
 
@@ -49,7 +62,9 @@ a manual migration.
 
 - **`vikunja.nix`** - Vikunja, its database and its Tailscale Service
 
-- **`backup.nix`** - Nightly Vikunja backup
+- **`kimai.nix`** - Kimai, its database and its Tailscale Service
+
+- **`backup.nix`** - Nightly backups of Vikunja and Kimai
 
 ### Secrets Management
 
@@ -147,7 +162,10 @@ sudo tailscale up
 /var/lib/
 ├── postgresql/18/            (database files)
 ├── vikunja/files/            (attachments, symlink into /var/lib/private)
-└── vikunja-backup/           (staging directory during a backup)
+├── mysql/                    (MariaDB database files)
+├── kimai/<domain>/           (uploads, invoices, app secret, cache)
+├── vikunja-backup/           (staging directory during a backup)
+└── kimai-backup/             (staging directory during a backup)
 ```
 
 ## Networking
@@ -157,9 +175,11 @@ sudo tailscale up
 - **Port 41641/udp** (Tailscale) - allowed
 - **Ports 80 and 443** - closed, HTTPS is only served inside the tailnet
 - **Port 5432** (PostgreSQL) - **NOT exposed**, Vikunja uses the Unix socket
+- **Port 3306** (MariaDB) - disabled, Kimai uses the Unix socket
 
 ### DNS
 - `todo.tailde2048.ts.net` → virtual IP of the Tailscale Service, through MagicDNS
+- `time.tailde2048.ts.net` → the same for Kimai
 - Nameservers: `195.179.224.53`, `209.126.15.53` (Contabo DNS)
 
 ## Maintenance
@@ -179,6 +199,16 @@ journalctl -u vikunja -u postgresql -f
 
 # Test Vikunja locally (use https://todo.tailde2048.ts.net from a tailnet device)
 curl http://127.0.0.1:3456/api/v1/info
+```
+
+### Kimai Users
+
+Registration and password reset by mail are disabled. Manage users in the web interface or
+on the server (`sudo kimai-console list kimai` shows all commands):
+
+```bash
+sudo kimai-console kimai:user:create <name> <email> ROLE_SUPER_ADMIN   # asks for a password
+sudo kimai-console kimai:user:password <name>
 ```
 
 ### Google Drive Backup Prerequisites
@@ -201,14 +231,18 @@ account is required.
 With `drive.file`, rclone only sees files created by this OAuth client. Keep
 the client: a new one would not see the existing repository.
 
-### Automated Vikunja Backups
+### Automated Backups
 
-`vikunja-backup.timer` runs nightly at 01:00 (Europe/Berlin). It stops
-Vikunja briefly, creates a logical PostgreSQL dump plus a copy of the
-attachment directory, and sends the staging directory to the encrypted Restic
-repository `rclone:gdrive:backups/contabo-server/vikunja`. PostgreSQL's raw
-data directory is intentionally not copied. Retention: 7 daily, 4 weekly,
-12 monthly, 3 yearly snapshots.
+| Timer (Europe/Berlin) | Contents | Restic repository |
+|---|---|---|
+| `vikunja-backup.timer`, 01:00 | `vikunja.pg.dump`, `files/` | `rclone:gdrive:backups/contabo-server/vikunja` |
+| `kimai-backup.timer`, 01:15 | `kimai.sql`, `files/` | `rclone:gdrive:backups/contabo-server/kimai` |
+
+Both come from the function `mkBackup` in `backup.nix`. A run briefly stops the service,
+writes a logical database dump plus a copy of its files, and sends them to the encrypted
+Restic repository. It then downloads the new snapshot again and compares it with the
+source. Raw database directories are intentionally not copied. Retention: 7 daily,
+4 weekly, 12 monthly, 3 yearly snapshots.
 
 Create the two agenix secrets before deploying:
 
@@ -222,8 +256,8 @@ agenix -e contabo-server/restic-password.age
 `restic-password.age` contains only a long, unique repository password. Keep
 an offline recovery copy of that password.
 
-After every run, a Telegram bot reports the result: silently on success, with
-sound on failure. If the daily message is missing, the timer did not run or
+After every run, a Telegram bot reports the result for each service: silently on success, with
+sound on failure. If a daily message is missing, the timer did not run or
 the server is down. The bot is configured in
 `secrets/contabo-server/telegram.env.age`:
 
@@ -235,8 +269,8 @@ TELEGRAM_CHAT_ID=...
 Useful commands on the server:
 
 ```bash
-sudo systemctl start vikunja-backup.service
-systemctl list-timers vikunja-backup.timer
+sudo systemctl start vikunja-backup.service   # or kimai-backup.service
+systemctl list-timers '*-backup.timer'
 sudo journalctl -u vikunja-backup.service -n 100
 ```
 
@@ -252,7 +286,9 @@ restic check
 restic restore latest --tag vikunja --target /root/vikunja-restore
 ```
 
-The snapshot contains `vikunja.pg.dump` and `files/`. To load the dump into the
+For Kimai, replace `vikunja` with `kimai` in the repository, tag and target.
+
+To load the Vikunja dump into the
 database (this replaces all current data):
 
 ```bash
@@ -264,6 +300,17 @@ runuser -u postgres -- pg_restore --no-owner --role=vikunja --exit-on-error \
 systemctl start vikunja
 ```
 
+The same for Kimai. `kimai-init` applies missing migrations and rebuilds the cache:
+
+```bash
+site=time.tailde2048.ts.net
+systemctl stop "phpfpm-kimai-$site"
+mariadb -e 'DROP DATABASE kimai; CREATE DATABASE kimai CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+mariadb kimai < /path/to/kimai.sql
+rsync -a --chown=kimai:nginx /path/to/files/ "/var/lib/kimai/$site/"
+systemctl start "kimai-init-$site" "phpfpm-kimai-$site"
+```
+
 ## Adding a Service
 
 1. Create `<service>.nix` next to `vikunja.nix` and import it in `default.nix`.
@@ -272,6 +319,7 @@ systemctl start vikunja
    console and advertise it with its own systemd unit, as in `vikunja.nix`. Approve
    this host for it after the first deployment.
 3. Add secrets with agenix, one file per service.
+4. Add a `mkBackup` entry in `backup.nix`.
 
 ## Flake Integration
 
