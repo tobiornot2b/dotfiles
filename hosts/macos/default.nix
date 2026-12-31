@@ -11,6 +11,23 @@
 
       nixpkgs.config.allowUnfree = true;
 
+      # romkatv_libgit2 (gitstatus -> powerlevel10k) fails with newer clang:
+      # -Wincompatible-pointer-types is an error by default. Downgrade it.
+      nixpkgs.overlays = [
+        (final: prev: {
+          gitstatus = prev.gitstatus.overrideAttrs (old: {
+            buildInputs = map (d:
+              if (d.pname or "") == "romkatv_libgit2" then
+                d.overrideAttrs (o: {
+                  env = (o.env or { }) // {
+                    NIX_CFLAGS_COMPILE = "-Wno-error=incompatible-pointer-types";
+                  };
+                })
+              else d) old.buildInputs;
+          });
+        })
+      ];
+
       users.users."tobias.taschenberger".home = "/Users/tobias.taschenberger";
       # List packages installed in system profile. To search by name, run:
       # $ nix-env -qaP | grep wget
@@ -21,6 +38,8 @@
           nodejs_24
           sketchybar
           jankyborders
+	  awscli2
+	  k3d
         ];
 
       fonts.packages = [ pkgs.nerd-fonts.jetbrains-mono ];

@@ -56,6 +56,27 @@
     state=$(${cameraDetector}/bin/camera-active) || exit 1
     /etc/profiles/per-user/tobias.taschenberger/bin/sketchybar --set "$NAME" drawing="$state"
   '';
+  todoApp = pkgs.runCommand "todo-app" { } ''
+    app="$out/Applications/Todo.app/Contents"
+    mkdir -p "$app/MacOS" "$app/Resources"
+    cp ${./todo.icns} "$app/Resources/todo.icns"
+    cat > "$app/MacOS/Todo" <<'SCRIPT'
+    #!/bin/bash
+    exec /usr/bin/open -na "Google Chrome" --args --app=https://todo.tailde2048.ts.net
+    SCRIPT
+    chmod +x "$app/MacOS/Todo"
+    cat > "$app/Info.plist" <<'PLIST'
+    <?xml version="1.0" encoding="UTF-8"?>
+    <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+    <plist version="1.0"><dict>
+      <key>CFBundleName</key><string>Todo</string>
+      <key>CFBundleIdentifier</key><string>local.todo</string>
+      <key>CFBundleExecutable</key><string>Todo</string>
+      <key>CFBundleIconFile</key><string>todo</string>
+      <key>CFBundlePackageType</key><string>APPL</string>
+    </dict></plist>
+    PLIST
+  '';
 in {
   imports = [
     ../../home/core.nix
@@ -68,8 +89,14 @@ in {
   xdg.configFile."aerospace/focus-app.sh".source = ./focus-app.sh;
   xdg.configFile."aerospace/toggle-bar.sh".source = ./toggle-bar.sh;
   xdg.configFile."aerospace/scratchpad.sh".source = ./scratchpad.sh;
+  # Spotlight/Raycast do not index symlinks into the Nix store, so copy apps.
+  targets.darwin.linkApps.enable = false;
+  targets.darwin.copyApps.enable = true;
   home.file.".hushlogin".text = "";
-  home.sessionPath = [ "$HOME/.local/bin" ];
+  home.sessionPath = [
+    "$HOME/.local/bin"
+    "$HOME/.rd/bin"
+  ];
   xdg.configFile."ghostty/config".text = ''
     macos-titlebar-style = hidden
   '';
@@ -183,6 +210,23 @@ in {
 
   programs.home-manager.enable = true;
 
+  home.packages = [
+    todoApp
+    pkgs.glab
+    pkgs.docker-client
+    pkgs.awscli2
+    pkgs.bash
+    pkgs.curl
+    pkgs.git
+    pkgs.kubectl
+    pkgs.k9s
+    pkgs.python3
+    pkgs.uv
+  ];
+
+  # Point Docker CLI at Rancher Desktop's Docker-compatible socket.
+  home.sessionVariables.DOCKER_HOST = "unix://$HOME/.rd/docker.sock";
+
   services.syncthing = {
     enable = true;
   };
@@ -199,6 +243,10 @@ in {
       credential.helper = [
         ""
         "/Library/Developer/CommandLineTools/usr/libexec/git-core/git-credential-osxkeychain"
+      ];
+      credential."https://gitlabci.exxeta.info".helper = [
+        ""
+        "!${pkgs.glab}/bin/glab auth git-credential"
       ];
     };
   };

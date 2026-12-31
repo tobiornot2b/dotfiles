@@ -17,7 +17,6 @@
     # podman machine start
     "podman"
     "podman-compose"
-    "tailscale"
     "netbirdio/tap/netbird"
   ];
 
@@ -41,5 +40,10 @@
     "chatgpt"
     "obs"
     "zoom"
+    "handy"
+    "telegram"
+    "spotify"
+    "session-manager-plugin"
+    "tailscale-app"
   ];
 }
