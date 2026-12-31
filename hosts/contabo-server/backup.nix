@@ -1,17 +1,18 @@
-{ config, pkgs, ... }:
+{ config, lib, pkgs, ... }:
 
 let
   # Runs after every backup, successful or not. Success is sent silently,
   # failure with sound. A Telegram outage must never fail the backup itself.
+  # Argument: the display name of the service.
   # The URL goes through stdin, so the bot token does not show up in `ps`.
-  notifyTelegram = pkgs.writeShellScript "vikunja-backup-notify" ''
+  notifyTelegram = pkgs.writeShellScript "backup-notify" ''
     now="$(${pkgs.coreutils}/bin/date '+%d.%m.%Y %H:%M')"
     if [ "$SERVICE_RESULT" = success ]; then
       silent=true
-      text="✅ Vikunja-Backup erfolgreich ($now)"
+      text="✅ $1-Backup erfolgreich und geprüft ($now)"
     else
       silent=false
-      text="❌ Vikunja-Backup fehlgeschlagen ($now, $SERVICE_RESULT)"
+      text="❌ $1-Backup fehlgeschlagen ($now, $SERVICE_RESULT)"
     fi
 
     ${pkgs.curl}/bin/curl --config - \
@@ -24,7 +25,135 @@ let
       || echo "Telegram notification failed" >&2
     exit 0
   '';
+
+  # Nightly backup of one service. `dump` writes a consistent copy of its data
+  # to "$staging"; the service is stopped meanwhile, so that database and files
+  # match. Restic then encrypts and uploads that directory to Google Drive
+  # through rclone, into a separate repository for each service.
+  mkBackup =
+    {
+      name,
+      title,
+      unit, # stopped during the dump
+      database, # unit of the database server
+      startAt,
+      packages,
+      dump,
+    }:
+    {
+      systemd.services."${name}-backup" = {
+        description = "Back up ${title} to the encrypted Restic repository on Google Drive";
+
+        after = [
+          database
+          unit
+          "network-online.target"
+          "agenix-identity.service"
+          "agenix.service"
+        ];
+
+        # Not the service itself: the script stops it, which would stop this
+        # unit too.
+        requires = [ database ];
+
+        wants = [ "network-online.target" ];
+
+        path = packages ++ (with pkgs; [ restic rclone rsync coreutils diffutils util-linux ]);
+
+        environment = {
+          RESTIC_REPOSITORY = "rclone:gdrive:backups/contabo-server/${name}";
+          RCLONE_CONFIG = "/run/${name}-backup/rclone.conf";
+          RESTIC_PASSWORD_FILE = config.age.secrets."restic-password".path;
+          XDG_CACHE_HOME = "/var/cache/${name}-backup";
+        };
+
+        serviceConfig = {
+          Type = "oneshot";
+          CacheDirectory = "${name}-backup";
+          RuntimeDirectory = "${name}-backup";
+          RuntimeDirectoryMode = "0700";
+          StateDirectory = "${name}-backup";
+          StateDirectoryMode = "0700";
+          EnvironmentFile = [
+            # Optional ("-"): a missing Telegram secret must not block backups.
+            "-${config.age.secrets."telegram.env".path}"
+          ];
+          ExecStopPost = "${notifyTelegram} ${title}";
+        };
+
+        script = ''
+          set -euo pipefail
+          umask 077
+
+          # rclone writes refreshed access tokens back to its config, so give it a
+          # private writable copy of the secret.
+          install -m 0600 ${config.age.secrets."rclone-gdrive.conf".path} "$RCLONE_CONFIG"
+
+          # Keep this path stable, so Restic can compare against the last snapshot.
+          staging="$STATE_DIRECTORY/${name}"
+          verify="$STATE_DIRECTORY/verify"
+          rm -rf "$staging" "$verify"
+          mkdir "$staging"
+          stopped=0
+
+          cleanup() {
+            if [ "$stopped" -eq 1 ]; then
+              systemctl start ${unit} || true
+            fi
+            rm -rf "$staging" "$verify"
+          }
+          trap cleanup EXIT
+
+          stopped=1
+          systemctl stop ${unit}
+
+          ${dump}
+
+          systemctl start ${unit}
+          stopped=0
+
+          # Initialize only if the repository really does not exist (exit code 10),
+          # not on network or authentication errors.
+          rc=0
+          restic cat config >/dev/null || rc=$?
+          if [ "$rc" -eq 10 ]; then
+            restic init
+          elif [ "$rc" -ne 0 ]; then
+            exit "$rc"
+          fi
+
+          # Group by host and tag instead of by path, so retention keeps working
+          # even if the staging path changes.
+          restic backup --tag ${name} --group-by host,tags "$staging"
+
+          # Verify: download the new snapshot again and compare it with the source.
+          restic restore "latest:$staging" --tag ${name} --target "$verify"
+          diff --recursive --no-dereference "$staging" "$verify"
+          echo "Snapshot verified"
+
+          restic forget --prune \
+            --tag ${name} \
+            --group-by host,tags \
+            --keep-daily 7 \
+            --keep-weekly 4 \
+            --keep-monthly 12 \
+            --keep-yearly 3
+        '';
+      };
+
+      systemd.timers."${name}-backup" = {
+        description = "Run the ${title} backup every night";
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnCalendar = startAt;
+          Persistent = true;
+        };
+      };
+    };
+
+  kimaiSite = "time.tailde2048.ts.net";
 in
+lib.mkMerge [
 {
   environment.systemPackages = [ pkgs.restic pkgs.rclone ];
 
@@ -65,114 +194,40 @@ in
     group = "root";
     mode = "0400";
   };
-
-  # First create a consistent, logical PostgreSQL dump and a copy of Vikunja's
-  # attachment directory. Restic then encrypts and uploads that staging
-  # directory to Google Drive through rclone. The short Vikunja stop prevents
-  # writes from producing a database/files mismatch.
-  systemd.services.vikunja-backup = {
-    description = "Back up Vikunja to the encrypted Restic repository on Google Drive";
-
-    after = [
-      "postgresql.target"
-      "vikunja.service"
-      "network-online.target"
-      "agenix-identity.service"
-      "agenix.service"
-    ];
-
-    # Not vikunja.service: the script stops it, which would stop this unit too.
-    requires = [ "postgresql.target" ];
-
-    wants = [ "network-online.target" ];
-
-    path = with pkgs; [ config.services.postgresql.package restic rclone rsync coreutils util-linux ];
-
-    environment = {
-      RESTIC_REPOSITORY = "rclone:gdrive:backups/contabo-server/vikunja";
-      RCLONE_CONFIG = "/run/vikunja-backup/rclone.conf";
-      RESTIC_PASSWORD_FILE = config.age.secrets."restic-password".path;
-      XDG_CACHE_HOME = "/var/cache/vikunja-backup";
-    };
-
-    serviceConfig = {
-      Type = "oneshot";
-      CacheDirectory = "vikunja-backup";
-      RuntimeDirectory = "vikunja-backup";
-      RuntimeDirectoryMode = "0700";
-      StateDirectory = "vikunja-backup";
-      StateDirectoryMode = "0700";
-      EnvironmentFile = [
-        # Optional ("-"): a missing Telegram secret must not block backups.
-        "-${config.age.secrets."telegram.env".path}"
-      ];
-      ExecStopPost = notifyTelegram;
-    };
-
-    script = ''
-      set -euo pipefail
-      umask 077
-
-      # rclone writes refreshed access tokens back to its config, so give it a
-      # private writable copy of the secret.
-      install -m 0600 ${config.age.secrets."rclone-gdrive.conf".path} "$RCLONE_CONFIG"
-
-      # Keep this path stable, so Restic can compare against the last snapshot.
-      staging="$STATE_DIRECTORY/vikunja"
-      rm -rf "$staging"
-      mkdir "$staging"
-      vikunja_stopped=0
-
-      cleanup() {
-        if [ "$vikunja_stopped" -eq 1 ]; then
-          systemctl start vikunja.service || true
-        fi
-        rm -rf "$staging"
-      }
-      trap cleanup EXIT
-
-      vikunja_stopped=1
-      systemctl stop vikunja.service
-
-      runuser -u postgres -- pg_dump --format=custom \
-        ${config.services.vikunja.database.database} > "$staging/vikunja.pg.dump"
-
-      if [ -d /var/lib/vikunja/files ]; then
-        rsync -a /var/lib/vikunja/files/ "$staging/files/"
-      fi
-
-      systemctl start vikunja.service
-      vikunja_stopped=0
-
-      # Initialize only if the repository really does not exist (exit code 10),
-      # not on network or authentication errors.
-      rc=0
-      restic cat config >/dev/null || rc=$?
-      if [ "$rc" -eq 10 ]; then
-        restic init
-      elif [ "$rc" -ne 0 ]; then
-        exit "$rc"
-      fi
-
-      # Group by host and tag instead of by path, so retention keeps working
-      # even if the staging path changes.
-      restic backup --tag vikunja --group-by host,tags "$staging"
-      restic forget --prune \
-        --tag vikunja \
-        --group-by host,tags \
-        --keep-daily 7 \
-        --keep-weekly 4 \
-        --keep-monthly 12 \
-        --keep-yearly 3
-    '';
-  };
-
-  systemd.timers.vikunja-backup = {
-    description = "Run the Vikunja backup every night at 01:00";
-    wantedBy = [ "timers.target" ];
-    timerConfig = {
-      OnCalendar = "*-*-* 01:00:00";
-      Persistent = true;
-    };
-  };
 }
+
+(mkBackup {
+  name = "vikunja";
+  title = "Vikunja";
+  unit = "vikunja.service";
+  database = "postgresql.target";
+  startAt = "*-*-* 01:00:00";
+  packages = [ config.services.postgresql.package ];
+  dump = ''
+    runuser -u postgres -- pg_dump --format=custom \
+      ${config.services.vikunja.database.database} > "$staging/vikunja.pg.dump"
+
+    if [ -d /var/lib/vikunja/files ]; then
+      rsync -a /var/lib/vikunja/files/ "$staging/files/"
+    fi
+  '';
+})
+
+(mkBackup {
+  name = "kimai";
+  title = "Kimai";
+  unit = "phpfpm-kimai-${kimaiSite}.service";
+  database = "mysql.service";
+  startAt = "*-*-* 01:15:00";
+  packages = [ config.services.mysql.package ];
+  # .env is generated on every start, cache and log can be thrown away.
+  dump = ''
+    mariadb-dump --single-transaction --routines --triggers --hex-blob \
+      --skip-dump-date --default-character-set=utf8mb4 \
+      ${config.services.kimai.sites.${kimaiSite}.database.name} > "$staging/kimai.sql"
+
+    rsync -a --exclude=/cache --exclude=/log --exclude=/.env \
+      /var/lib/kimai/${kimaiSite}/ "$staging/files/"
+  '';
+})
+]

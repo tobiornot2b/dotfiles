@@ -13,6 +13,7 @@ in
     ./disko.nix
     ./backup.nix
     ./vikunja.nix
+    ./kimai.nix
   ];
 
   nixpkgs.config.allowUnfree = true;
