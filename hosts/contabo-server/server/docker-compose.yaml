@@ -39,10 +39,11 @@ services:
     restart: unless-stopped
 
   vikunja:
-    image: vikunja/vikunja:2.5.0
+    image: vikunja/vikunja:2.9.1
 
     environment:
       VIKUNJA_SERVICE_PUBLICURL: https://todo.tobiornot2b.com/
+      VIKUNJA_SERVICE_ENABLEREGISTRATION: "false"
 
       VIKUNJA_DATABASE_HOST: postgres
       VIKUNJA_DATABASE_TYPE: postgres
