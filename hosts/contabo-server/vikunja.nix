@@ -1,7 +1,8 @@
-{ config, pkgs, ... }:
+{ config, lib, pkgs, ... }:
 
 let
-  domain = "todo.tobiornot2b.com";
+  # Only resolvable and reachable inside the tailnet.
+  domain = "contabo-server.tailde2048.ts.net";
   cfg = config.services.vikunja;
 in
 {
@@ -26,8 +27,6 @@ in
 
   systemd.services.vikunja = {
     requires = [ "postgresql.target" ];
-    # Not needed by Vikunja, see traefik.nix.
-    serviceConfig.UnsetEnvironment = [ "ACME_EMAIL" ];
   };
 
   services.postgresql = {
@@ -44,15 +43,23 @@ in
     ];
   };
 
-  services.traefik.dynamicConfigOptions.http = {
-    routers.vikunja = {
-      rule = "Host(`${domain}`)";
-      entryPoints = [ "websecure" ];
-      service = "vikunja";
-      tls.certResolver = "letsencrypt";
+  # Tailscale Serve terminates HTTPS on the tailnet IP and manages the
+  # certificate. Nothing is published on the public interface.
+  systemd.services.vikunja-tailscale = {
+    description = "Expose Vikunja privately through Tailscale Serve";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "tailscaled.service" ];
+    requires = [ "tailscaled.service" ];
+    partOf = [ "tailscaled.service" ];
+
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      # tailscaled may not be logged in and online yet right after boot.
+      Restart = "on-failure";
+      RestartSec = "30s";
+      ExecStart = "${lib.getExe config.services.tailscale.package} serve --bg --https=443 http://${cfg.address}:${toString cfg.port}";
+      ExecStop = "${lib.getExe config.services.tailscale.package} serve --https=443 off";
     };
-    services.vikunja.loadBalancer.servers = [
-      { url = "http://${cfg.address}:${toString cfg.port}"; }
-    ];
   };
 }

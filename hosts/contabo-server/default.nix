@@ -12,7 +12,6 @@ in
     ./hardware-configuration.nix
     ./disko.nix
     ./backup.nix
-    ./traefik.nix
     ./vikunja.nix
   ];
 

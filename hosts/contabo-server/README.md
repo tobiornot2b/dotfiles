@@ -6,20 +6,20 @@ NixOS modules (no Docker).
 ## Architecture Overview
 
 ```
-Internet (HTTPS on port 443)
+Tailnet device (HTTPS on port 443)
          ↓
-    Traefik (reverse proxy)      62.84.178.194:80/443
+    Tailscale Serve              https://contabo-server.tailde2048.ts.net
          ↓
     Vikunja (todo app)           127.0.0.1:3456
          ↓
     PostgreSQL 18                /run/postgresql (Unix socket)
 ```
 
-- **Traefik** (`traefik.nix`) redirects HTTP to HTTPS and manages the Let's Encrypt
-  certificates in `/var/lib/traefik/acme.json`. It binds only to the public IP, so
-  Tailscale Serve can use port 443 on the tailnet IP.
-- **Vikunja** (`vikunja.nix`) listens on loopback only. Its Traefik route is defined
-  in the same file. Attachments are stored in `/var/lib/vikunja/files/`.
+Nothing but SSH is reachable from the internet.
+
+- **Tailscale Serve** (`vikunja-tailscale` in `vikunja.nix`) terminates HTTPS on the
+  tailnet IP and renews the certificate itself.
+- **Vikunja** (`vikunja.nix`) listens on loopback only. Attachments are stored in `/var/lib/vikunja/files/`.
 - **PostgreSQL** (`vikunja.nix`) uses peer authentication: the service user
   `vikunja` maps to the role `vikunja`, so there is no database password. Data is
   stored in `/var/lib/postgresql/18/`.
@@ -46,9 +46,7 @@ a manual migration.
 
 - **`home.nix`** - User configuration for root account
 
-- **`traefik.nix`** - Reverse proxy and certificates
-
-- **`vikunja.nix`** - Vikunja, its database and its route
+- **`vikunja.nix`** - Vikunja, its database and its Tailscale Serve endpoint
 
 - **`backup.nix`** - Nightly Vikunja backup
 
@@ -67,7 +65,6 @@ Environment variables are encrypted using **agenix** (age encryption) with:
 
 **Contains**:
 - `VIKUNJA_SERVICE_JWTSECRET` - signs Vikunja sessions
-- `ACME_EMAIL` - Let's Encrypt account, substituted into the Traefik config
 
 ## Deployment Steps
 
@@ -92,11 +89,11 @@ git pull
 sudo nixos-rebuild switch --flake .#contabo-server
 
 # Check service status
-systemctl status vikunja traefik postgresql
+systemctl status vikunja vikunja-tailscale postgresql
 
 # View logs
 journalctl -u vikunja -n 50
-journalctl -u traefik -n 50
+sudo tailscale serve status
 ```
 
 ### Editing Secrets
@@ -147,7 +144,6 @@ sudo tailscale up
 ```
 /var/lib/
 ├── postgresql/18/            (database files)
-├── traefik/acme.json         (Let's Encrypt certificates, 0600)
 ├── vikunja/files/            (attachments, symlink into /var/lib/private)
 └── vikunja-backup/           (staging directory during a backup)
 ```
@@ -155,12 +151,13 @@ sudo tailscale up
 ## Networking
 
 ### Firewall Rules
-- **Port 80** (HTTP) - allowed, redirects to HTTPS via Traefik
-- **Port 443** (HTTPS) - allowed, Traefik serves certificates
+- **Port 22** (SSH) - allowed, key only
+- **Port 41641/udp** (Tailscale) - allowed
+- **Ports 80 and 443** - closed on the public IP, Tailscale Serve uses 443 on the tailnet IP
 - **Port 5432** (PostgreSQL) - **NOT exposed**, Vikunja uses the Unix socket
 
 ### DNS
-- Domain: `todo.tobiornot2b.com` → `62.84.178.194`
+- `contabo-server.tailde2048.ts.net` → tailnet IP, through MagicDNS
 - Nameservers: `195.179.224.53`, `209.126.15.53` (Contabo DNS)
 
 ## Maintenance
@@ -176,10 +173,10 @@ htop
 iotop
 
 # Check service logs
-journalctl -u vikunja -u traefik -u postgresql -f
+journalctl -u vikunja -u postgresql -f
 
 # Test connectivity to Vikunja
-curl https://todo.tobiornot2b.com
+curl https://contabo-server.tailde2048.ts.net
 ```
 
 ### Google Drive Backup Prerequisites
@@ -265,16 +262,12 @@ runuser -u postgres -- pg_restore --no-owner --role=vikunja --exit-on-error \
 systemctl start vikunja
 ```
 
-### Certificate Renewal
-
-Traefik automatically renews Let's Encrypt certificates 30 days before expiration. Certificate status is visible in `/var/lib/traefik/acme.json`. No manual intervention needed.
-
 ## Adding a Service
 
 1. Create `<service>.nix` next to `vikunja.nix` and import it in `default.nix`.
    Prefer the native NixOS module.
-2. Bind the service to `127.0.0.1` and add its Traefik route in the same file with
-   `services.traefik.dynamicConfigOptions.http`.
+2. Bind the service to `127.0.0.1` and expose it with its own Tailscale Serve unit, as
+   in `vikunja.nix`. Port 443 is taken, so use another one, e.g. `--https=8443`.
 3. Add secrets with agenix, one file per service.
 
 ## Flake Integration
@@ -301,7 +294,7 @@ contabo-server = lib.nixosSystem rec {
 |-------|----------|
 | Service won't start after rebuild | `systemctl status <service>` and `journalctl -u <service> -n 50` |
 | Vikunja can't access database | `systemctl status postgresql` and `sudo -u postgres psql -l` (`vikunja` must own the `vikunja` database) |
-| HTTPS certificate expired | Renewal is automatic; check `journalctl -u traefik`. `/var/lib/traefik/acme.json` must be 0600 and owned by `traefik` |
+| Page not reachable | The device must be connected to the tailnet; on the server check `sudo tailscale serve status` |
 
 ## Contact & Support
 

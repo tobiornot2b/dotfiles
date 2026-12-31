@@ -7,7 +7,7 @@ Dotfiles managed with Nix flakes. Four host configurations:
 - **`tobixx`** — Dell Precision 5560, NixOS, Hyprland (Wayland)
 - **`dwp7953`** — Ubuntu (standalone home-manager only), XMonad (X11)
 - **`MN-EXLRFJ470Y77`** — MacBook Pro (nix-darwin + home-manager), aarch64-darwin
-- **`contabo-server`** — Contabo VPS (NixOS), Vikunja + PostgreSQL + Traefik as native NixOS services
+- **`contabo-server`** — Contabo VPS (NixOS), Vikunja + PostgreSQL as native NixOS services, reachable through Tailscale only
 
 ## Critical commands
 
@@ -118,9 +118,9 @@ The Contabo VPS (`62.84.178.194`) runs its services as native NixOS modules (no 
 ### Architecture
 
 ```
-Internet (HTTPS on port 443)
+Tailnet device (HTTPS on port 443)
          ↓
-    Traefik (Reverse Proxy) — public IP only
+    Tailscale Serve — contabo-server.tailde2048.ts.net
          ↓
     Vikunja (Todo App) — 127.0.0.1:3456
          ↓
@@ -129,13 +129,12 @@ Internet (HTTPS on port 443)
 
 **Key files**:
 - `hosts/contabo-server/default.nix` — System configuration, agenix secrets
-- `hosts/contabo-server/vikunja.nix` — Vikunja, PostgreSQL and the Traefik route
-- `hosts/contabo-server/traefik.nix` — Reverse proxy and Let's Encrypt
+- `hosts/contabo-server/vikunja.nix` — Vikunja, PostgreSQL and the Tailscale Serve endpoint
 - `hosts/contabo-server/backup.nix` — Nightly encrypted Vikunja backup
 - `secrets/contabo-server/apps.env.age` — Encrypted environment variables
 - `hosts/contabo-server/README.md` — Full architecture and operations guide
 
-**Security guarantee**: All public traffic must pass through Traefik. Services bind to loopback, never to `0.0.0.0`.
+**Security guarantee**: Only SSH is reachable from the internet. Services bind to loopback, never to `0.0.0.0`, and are exposed through Tailscale Serve.
 
 **Updates**: Versions come from `flake.lock`. `nix flake update` also updates Vikunja, which can migrate its database. Take a backup first (`sudo systemctl start vikunja-backup`).
 
@@ -151,7 +150,7 @@ agenix -e secrets/contabo-server/apps.env.age
 ssh tobias@62.84.178.194 'cd ~/.dotfiles && git pull && sudo nixos-rebuild switch --flake .#contabo-server'
 ```
 
-**Contains**: `VIKUNJA_SERVICE_JWTSECRET`, `ACME_EMAIL`
+**Contains**: `VIKUNJA_SERVICE_JWTSECRET`
 
 ### Agent Guidelines for Contabo Server
 
@@ -179,7 +178,7 @@ ssh tobias@62.84.178.194 'cd ~/.dotfiles && git pull && sudo nixos-rebuild switc
 
 3. **Add or change services** — One file per service in `hosts/contabo-server/`, imported in `default.nix`
    - Prefer native NixOS modules over containers
-   - Bind to `127.0.0.1` and define the Traefik route in the same file (see `vikunja.nix`)
+   - Bind to `127.0.0.1` and define the Tailscale Serve unit in the same file (see `vikunja.nix`)
 
 4. **Add new secrets** — Edit `secrets/contabo-server/apps.env.age`
    ```bash
@@ -197,8 +196,8 @@ ssh tobias@62.84.178.194 'cd ~/.dotfiles && git pull && sudo nixos-rebuild switc
 6. **Verify deployments**:
    ```bash
    # After deployment, verify via SSH
-   ssh tobias@62.84.178.194 'systemctl status vikunja traefik postgresql'
-   ssh tobias@62.84.178.194 'curl -I https://todo.tobiornot2b.com'
+   ssh tobias@62.84.178.194 'systemctl status vikunja vikunja-tailscale postgresql'
+   ssh tobias@62.84.178.194 'curl -I https://contabo-server.tailde2048.ts.net'
    ```
 
 7. **Don't assume running locally** — When writing scripts or commands:
