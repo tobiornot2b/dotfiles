@@ -43,6 +43,13 @@ in
     ];
   };
 
+  # Tailscale Service: own name and certificate inside the tailnet. It has to be
+  # defined in the admin console, and this host approved for it.
+  services.tailscale.serve = {
+    enable = true;
+    services.todo.endpoints."tcp:443" = "http://${cfg.address}:${toString cfg.port}";
+  };
+
   # Tailscale Serve terminates HTTPS on the tailnet IP and manages the
   # certificate. Nothing is published on the public interface.
   systemd.services.vikunja-tailscale = {
