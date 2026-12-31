@@ -76,38 +76,6 @@ services:
 
     restart: unless-stopped
 
-  paseo:
-    build:
-      context: /etc/apps
-      dockerfile: Dockerfile.paseo
-    image: apps-paseo:local
-
-    environment:
-      # This is encrypted in apps.env. Paseo requires it for every network-
-      # reachable deployment, including access through Tailscale Serve.
-      PASEO_PASSWORD: ${PASEO_PASSWORD}
-      PASEO_HOSTNAMES: .ts.net
-
-    # Only the local Tailscale Serve proxy can reach Paseo. This does not
-    # publish a port on the server's public interfaces.
-    ports:
-      - "127.0.0.1:6767:6767"
-
-    volumes:
-      # Contains daemon state and the Codex login; it must stay private.
-      - /var/lib/apps/paseo/home:/home/paseo
-      # Deliberately scoped: agents cannot access the host's home directory,
-      # Docker socket, or other application data.
-      - /var/lib/apps/paseo/workspace:/workspace
-
-    networks:
-      - backend
-      # Paseo agents need outbound access to providers and Git hosts. This
-      # network has no inbound port publishing and no other services.
-      - paseo-egress
-
-    restart: unless-stopped
-
   postgres:
     image: postgres:18.4
 
@@ -140,6 +108,3 @@ networks:
   backend:
     name: apps-backend
     internal: true
-
-  paseo-egress:
-    name: apps-paseo-egress
