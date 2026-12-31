@@ -7,7 +7,7 @@ Dotfiles managed with Nix flakes. Four host configurations:
 - **`tobixx`** — Dell Precision 5560, NixOS, Hyprland (Wayland)
 - **`dwp7953`** — Ubuntu (standalone home-manager only), XMonad (X11)
 - **`MN-EXLRFJ470Y77`** — MacBook Pro (nix-darwin + home-manager), aarch64-darwin
-- **`contabo-server`** — Contabo VPS (NixOS), Vikunja + Kimai as native NixOS services, reachable through Tailscale only
+- **`contabo-server`** — Contabo VPS (NixOS), Vikunja, Kimai + Vaultwarden as native NixOS services, reachable through Tailscale only
 
 ## Critical commands
 
@@ -131,19 +131,26 @@ Tailnet device (HTTPS on port 443)
     Kimai (Time tracking, nginx + PHP-FPM) — 127.0.0.1:8001
          ↓
     MariaDB (Kimai does not support PostgreSQL) — Unix socket only
+
+    Tailscale Service svc:psw — psw.tailde2048.ts.net
+         ↓
+    Vaultwarden (Passwords) — 127.0.0.1:8222
+         ↓
+    PostgreSQL (own database) — Unix socket, peer authentication
 ```
 
 **Key files**:
 - `hosts/contabo-server/default.nix` — System configuration, agenix secrets
 - `hosts/contabo-server/vikunja.nix` — Vikunja, PostgreSQL and its Tailscale Service
 - `hosts/contabo-server/kimai.nix` — Kimai, MariaDB and its Tailscale Service
+- `hosts/contabo-server/vaultwarden.nix` — Vaultwarden and its Tailscale Service
 - `hosts/contabo-server/backup.nix` — Nightly encrypted, verified backups (`mkBackup` per service)
 - `secrets/contabo-server/apps.env.age` — Encrypted environment variables
 - `hosts/contabo-server/README.md` — Full architecture and operations guide
 
 **Security guarantee**: Only SSH is reachable from the internet. Services bind to loopback, never to `0.0.0.0`, and are exposed as Tailscale Services (defined and approved in the Tailscale admin console).
 
-**Updates**: Versions come from `flake.lock`. `nix flake update` also updates Vikunja and Kimai, which can migrate their databases. Take a backup first (`sudo systemctl start vikunja-backup kimai-backup`).
+**Updates**: Versions come from `flake.lock`. `nix flake update` also updates Vikunja, Kimai and Vaultwarden, which can migrate their databases. Take a backup first (`sudo systemctl start vikunja-backup kimai-backup vaultwarden-backup`).
 
 ### Secrets Management
 
@@ -203,7 +210,7 @@ ssh tobias@62.84.178.194 'cd ~/.dotfiles && git pull && sudo nixos-rebuild switc
 6. **Verify deployments**:
    ```bash
    # After deployment, verify via SSH
-   ssh tobias@62.84.178.194 'systemctl status vikunja vikunja-tailscale postgresql mysql nginx kimai-tailscale'
+   ssh tobias@62.84.178.194 'systemctl status vikunja vikunja-tailscale postgresql mysql nginx kimai-tailscale vaultwarden vaultwarden-tailscale'
    ssh tobias@62.84.178.194 'curl -s http://127.0.0.1:3456/api/v1/info'
    ```
 

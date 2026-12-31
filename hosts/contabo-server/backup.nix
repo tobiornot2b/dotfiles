@@ -230,4 +230,21 @@ lib.mkMerge [
       /var/lib/kimai/${kimaiSite}/ "$staging/files/"
   '';
 })
+
+(mkBackup {
+  name = "vaultwarden";
+  title = "Vaultwarden";
+  unit = "vaultwarden.service";
+  database = "postgresql.target";
+  startAt = "*-*-* 01:30:00";
+  packages = [ config.services.postgresql.package ];
+  # Attachments, sends and the RSA key that signs the login tokens.
+  dump = ''
+    runuser -u postgres -- pg_dump --format=custom vaultwarden \
+      > "$staging/vaultwarden.pg.dump"
+
+    rsync -a --exclude=/icon_cache --exclude=/tmp \
+      /var/lib/vaultwarden/ "$staging/files/"
+  '';
+})
 ]

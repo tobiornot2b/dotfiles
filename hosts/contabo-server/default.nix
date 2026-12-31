@@ -14,6 +14,7 @@ in
     ./backup.nix
     ./vikunja.nix
     ./kimai.nix
+    ./vaultwarden.nix
   ];
 
   nixpkgs.config.allowUnfree = true;

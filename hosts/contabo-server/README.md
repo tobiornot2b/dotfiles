@@ -21,6 +21,14 @@ Tailnet device (HTTPS on port 443)
     nginx + PHP-FPM: Kimai       127.0.0.1:8001
          ↓
     MariaDB 11.4                 /run/mysqld (Unix socket)
+
+Tailnet device (HTTPS on port 443)
+         ↓
+    Tailscale Service svc:psw    https://psw.tailde2048.ts.net
+         ↓
+    Vaultwarden (passwords)      127.0.0.1:8222
+         ↓
+    PostgreSQL 18                /run/postgresql (Unix socket)
 ```
 
 Nothing but SSH is reachable from the internet.
@@ -37,9 +45,12 @@ Nothing but SSH is reachable from the internet.
   `svc:time` by `kimai-tailscale`. State is stored in `/var/lib/kimai/time.tailde2048.ts.net/`.
 - **MariaDB** (`kimai.nix`) exists only for Kimai, which does not support PostgreSQL. It
   has no TCP listener, and users log in through the Unix socket without a password.
+- **Vaultwarden** (`vaultwarden.nix`, Bitwarden-compatible password manager) is advertised
+  as `svc:psw` by `vaultwarden-tailscale`. It has its own database on the PostgreSQL
+  server, other state is stored in `/var/lib/vaultwarden/`. The admin page is disabled.
 
 Versions come from the `nixpkgs` input in `flake.lock`. `nix flake update` therefore
-also updates Vikunja and Kimai, which can migrate their databases. Going back to an older
+also updates Vikunja, Kimai and Vaultwarden, which can migrate their databases. Going back to an older
 version needs a backup. PostgreSQL and MariaDB are pinned to a major version, because
 major upgrades need a manual migration.
 
@@ -64,7 +75,9 @@ major upgrades need a manual migration.
 
 - **`kimai.nix`** - Kimai, its database and its Tailscale Service
 
-- **`backup.nix`** - Nightly backups of Vikunja and Kimai
+- **`vaultwarden.nix`** - Vaultwarden, its database and its Tailscale Service
+
+- **`backup.nix`** - Nightly backups of all three services
 
 ### Secrets Management
 
@@ -164,8 +177,10 @@ sudo tailscale up
 ├── vikunja/files/            (attachments, symlink into /var/lib/private)
 ├── mysql/                    (MariaDB database files)
 ├── kimai/<domain>/           (uploads, invoices, app secret, cache)
+├── vaultwarden/              (attachments, sends, token signing key)
 ├── vikunja-backup/           (staging directory during a backup)
-└── kimai-backup/             (staging directory during a backup)
+├── kimai-backup/             (staging directory during a backup)
+└── vaultwarden-backup/       (staging directory during a backup)
 ```
 
 ## Networking
@@ -174,12 +189,12 @@ sudo tailscale up
 - **Port 22** (SSH) - allowed, key only
 - **Port 41641/udp** (Tailscale) - allowed
 - **Ports 80 and 443** - closed, HTTPS is only served inside the tailnet
-- **Port 5432** (PostgreSQL) - **NOT exposed**, Vikunja uses the Unix socket
+- **Port 5432** (PostgreSQL) - **NOT exposed**, Vikunja and Vaultwarden use the Unix socket
 - **Port 3306** (MariaDB) - disabled, Kimai uses the Unix socket
 
 ### DNS
 - `todo.tailde2048.ts.net` → virtual IP of the Tailscale Service, through MagicDNS
-- `time.tailde2048.ts.net` → the same for Kimai
+- `time.tailde2048.ts.net`, `psw.tailde2048.ts.net` → the same for Kimai and Vaultwarden
 - Nameservers: `195.179.224.53`, `209.126.15.53` (Contabo DNS)
 
 ## Maintenance
@@ -237,8 +252,9 @@ the client: a new one would not see the existing repository.
 |---|---|---|
 | `vikunja-backup.timer`, 01:00 | `vikunja.pg.dump`, `files/` | `rclone:gdrive:backups/contabo-server/vikunja` |
 | `kimai-backup.timer`, 01:15 | `kimai.sql`, `files/` | `rclone:gdrive:backups/contabo-server/kimai` |
+| `vaultwarden-backup.timer`, 01:30 | `vaultwarden.pg.dump`, `files/` | `rclone:gdrive:backups/contabo-server/vaultwarden` |
 
-Both come from the function `mkBackup` in `backup.nix`. A run briefly stops the service,
+All come from the function `mkBackup` in `backup.nix`. A run briefly stops the service,
 writes a logical database dump plus a copy of its files, and sends them to the encrypted
 Restic repository. It then downloads the new snapshot again and compares it with the
 source. Raw database directories are intentionally not copied. Retention: 7 daily,
@@ -254,7 +270,8 @@ agenix -e contabo-server/restic-password.age
 ```
 
 `restic-password.age` contains only a long, unique repository password. Keep
-an offline recovery copy of that password.
+an offline recovery copy of that password, and not only in Vaultwarden: it is needed to
+restore Vaultwarden itself.
 
 After every run, a Telegram bot reports the result for each service: silently on success, with
 sound on failure. If a daily message is missing, the timer did not run or
@@ -311,13 +328,21 @@ rsync -a --chown=kimai:nginx /path/to/files/ "/var/lib/kimai/$site/"
 systemctl start "kimai-init-$site" "phpfpm-kimai-$site"
 ```
 
+Vaultwarden works like Vikunja, with `vaultwarden` as service, database and role. Also
+restore its files before starting it:
+
+```bash
+rsync -a --chown=vaultwarden:vaultwarden /path/to/files/ /var/lib/vaultwarden/
+```
+
 ## Adding a Service
 
 1. Create `<service>.nix` next to `vikunja.nix` and import it in `default.nix`.
    Prefer the native NixOS module.
 2. Bind the service to `127.0.0.1`. Define a Tailscale Service (`tcp:443`) in the admin
-   console and advertise it with its own systemd unit, as in `vikunja.nix`. Approve
-   this host for it after the first deployment.
+   console **before** the first deployment, and advertise it with its own systemd unit, as in
+   `vikunja.nix`. Then approve this host for it. If no approval request shows up, stop the
+   unit, wait a few seconds and start it again.
 3. Add secrets with agenix, one file per service.
 4. Add a `mkBackup` entry in `backup.nix`.
 
