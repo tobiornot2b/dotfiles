@@ -20,8 +20,8 @@ in
     config = {
       ROCKET_ADDRESS = address;
       ROCKET_PORT = port;
-      # Only open until the first account exists.
-      SIGNUPS_ALLOWED = true;
+      # Set to true temporarily to add another account.
+      SIGNUPS_ALLOWED = false;
       # Set by tailscaled. Needed for per-client login rate limits and logs.
       IP_HEADER = "X-Forwarded-For";
     };
