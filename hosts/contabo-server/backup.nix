@@ -34,7 +34,7 @@ let
     {
       name,
       title,
-      unit, # stopped during the dump
+      units, # stopped during the dump
       database, # unit of the database server
       startAt,
       packages,
@@ -46,11 +46,11 @@ let
 
         after = [
           database
-          unit
           "network-online.target"
           "agenix-identity.service"
           "agenix.service"
-        ];
+        ]
+        ++ units;
 
         # Not the service itself: the script stops it, which would stop this
         # unit too.
@@ -98,18 +98,18 @@ let
 
           cleanup() {
             if [ "$stopped" -eq 1 ]; then
-              systemctl start ${unit} || true
+              systemctl start ${toString units} || true
             fi
             rm -rf "$staging" "$verify"
           }
           trap cleanup EXIT
 
           stopped=1
-          systemctl stop ${unit}
+          systemctl stop ${toString units}
 
           ${dump}
 
-          systemctl start ${unit}
+          systemctl start ${toString units}
           stopped=0
 
           # Initialize only if the repository really does not exist (exit code 10),
@@ -199,7 +199,7 @@ lib.mkMerge [
 (mkBackup {
   name = "vikunja";
   title = "Vikunja";
-  unit = "vikunja.service";
+  units = [ "vikunja.service" ];
   database = "postgresql.target";
   startAt = "*-*-* 01:00:00";
   packages = [ config.services.postgresql.package ];
@@ -216,7 +216,7 @@ lib.mkMerge [
 (mkBackup {
   name = "kimai";
   title = "Kimai";
-  unit = "phpfpm-kimai-${kimaiSite}.service";
+  units = [ "phpfpm-kimai-${kimaiSite}.service" ];
   database = "mysql.service";
   startAt = "*-*-* 01:15:00";
   packages = [ config.services.mysql.package ];
@@ -234,7 +234,7 @@ lib.mkMerge [
 (mkBackup {
   name = "vaultwarden";
   title = "Vaultwarden";
-  unit = "vaultwarden.service";
+  units = [ "vaultwarden.service" ];
   database = "postgresql.target";
   startAt = "*-*-* 01:30:00";
   packages = [ config.services.postgresql.package ];
@@ -245,6 +245,29 @@ lib.mkMerge [
 
     rsync -a --exclude=/icon_cache --exclude=/tmp \
       /var/lib/vaultwarden/ "$staging/files/"
+  '';
+})
+
+(mkBackup {
+  name = "paperless";
+  title = "Paperless";
+  units = [
+    "paperless-scheduler.service"
+    "paperless-task-queue.service"
+    "paperless-consumer.service"
+    "paperless-web.service"
+  ];
+  database = "postgresql.target";
+  startAt = "*-*-* 01:45:00";
+  packages = [ config.services.postgresql.package ];
+  # Documents, thumbnails and the secret key. The search index is rebuilt from
+  # the database, logs can be thrown away.
+  dump = ''
+    runuser -u postgres -- pg_dump --format=custom paperless \
+      > "$staging/paperless.pg.dump"
+
+    rsync -a --exclude=/index --exclude=/log \
+      ${config.services.paperless.dataDir}/ "$staging/files/"
   '';
 })
 ]

@@ -15,6 +15,7 @@ in
     ./vikunja.nix
     ./kimai.nix
     ./vaultwarden.nix
+    ./paperless.nix
   ];
 
   nixpkgs.config.allowUnfree = true;

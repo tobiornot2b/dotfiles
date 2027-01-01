@@ -29,6 +29,14 @@ Tailnet device (HTTPS on port 443)
     Vaultwarden (passwords)      127.0.0.1:8222
          ↓
     PostgreSQL 18                /run/postgresql (Unix socket)
+
+Tailnet device (HTTPS on port 443)
+         ↓
+    Tailscale Service svc:docs   https://docs.tailde2048.ts.net
+         ↓
+    Paperless-ngx (documents)    127.0.0.1:28981
+         ↓
+    PostgreSQL 18, Redis         Unix sockets
 ```
 
 Nothing but SSH is reachable from the internet.
@@ -48,9 +56,13 @@ Nothing but SSH is reachable from the internet.
 - **Vaultwarden** (`vaultwarden.nix`, Bitwarden-compatible password manager) is advertised
   as `svc:psw` by `vaultwarden-tailscale`. It has its own database on the PostgreSQL
   server, other state is stored in `/var/lib/vaultwarden/`. The admin page is disabled.
+- **Paperless-ngx** (`paperless.nix`, document archive with German and English OCR) is
+  advertised as `svc:docs` by `paperless-tailscale`. It has its own database on the
+  PostgreSQL server and a Redis instance as task queue. Documents are stored in
+  `/var/lib/paperless/media/`. Tika and Gotenberg (Office files and mails) are not enabled.
 
 Versions come from the `nixpkgs` input in `flake.lock`. `nix flake update` therefore
-also updates Vikunja, Kimai and Vaultwarden, which can migrate their databases. Going back to an older
+also updates Vikunja, Kimai, Vaultwarden and Paperless, which can migrate their databases. Going back to an older
 version needs a backup. PostgreSQL and MariaDB are pinned to a major version, because
 major upgrades need a manual migration.
 
@@ -77,7 +89,9 @@ major upgrades need a manual migration.
 
 - **`vaultwarden.nix`** - Vaultwarden, its database and its Tailscale Service
 
-- **`backup.nix`** - Nightly backups of all three services
+- **`paperless.nix`** - Paperless-ngx, its database and its Tailscale Service
+
+- **`backup.nix`** - Nightly backups of all services
 
 ### Secrets Management
 
@@ -178,9 +192,11 @@ sudo tailscale up
 ├── mysql/                    (MariaDB database files)
 ├── kimai/<domain>/           (uploads, invoices, app secret, cache)
 ├── vaultwarden/              (attachments, sends, token signing key)
+├── paperless/                (documents, thumbnails, search index, secret key)
 ├── vikunja-backup/           (staging directory during a backup)
 ├── kimai-backup/             (staging directory during a backup)
-└── vaultwarden-backup/       (staging directory during a backup)
+├── vaultwarden-backup/       (staging directory during a backup)
+└── paperless-backup/         (staging directory during a backup)
 ```
 
 ## Networking
@@ -189,12 +205,13 @@ sudo tailscale up
 - **Port 22** (SSH) - allowed, key only
 - **Port 41641/udp** (Tailscale) - allowed
 - **Ports 80 and 443** - closed, HTTPS is only served inside the tailnet
-- **Port 5432** (PostgreSQL) - **NOT exposed**, Vikunja and Vaultwarden use the Unix socket
+- **Port 5432** (PostgreSQL) - **NOT exposed**, Vikunja, Vaultwarden and Paperless use the Unix socket
 - **Port 3306** (MariaDB) - disabled, Kimai uses the Unix socket
 
 ### DNS
 - `todo.tailde2048.ts.net` → virtual IP of the Tailscale Service, through MagicDNS
-- `time.tailde2048.ts.net`, `psw.tailde2048.ts.net` → the same for Kimai and Vaultwarden
+- `time.tailde2048.ts.net`, `psw.tailde2048.ts.net`, `docs.tailde2048.ts.net` → the same
+  for Kimai, Vaultwarden and Paperless
 - Nameservers: `195.179.224.53`, `209.126.15.53` (Contabo DNS)
 
 ## Maintenance
@@ -226,6 +243,16 @@ sudo kimai-console kimai:user:create <name> <email> ROLE_SUPER_ADMIN   # asks fo
 sudo kimai-console kimai:user:password <name>
 ```
 
+### Paperless Administration
+
+The first visitor of the web interface creates the admin account, after that signups are
+closed. `sudo paperless-manage` runs Paperless management commands, for example:
+
+```bash
+sudo paperless-manage changepassword <name>
+sudo paperless-manage document_sanity_checker
+```
+
 ### Google Drive Backup Prerequisites
 
 Backups go to the personal Google Drive (Google One storage) through rclone.
@@ -253,12 +280,17 @@ the client: a new one would not see the existing repository.
 | `vikunja-backup.timer`, 01:00 | `vikunja.pg.dump`, `files/` | `rclone:gdrive:backups/contabo-server/vikunja` |
 | `kimai-backup.timer`, 01:15 | `kimai.sql`, `files/` | `rclone:gdrive:backups/contabo-server/kimai` |
 | `vaultwarden-backup.timer`, 01:30 | `vaultwarden.pg.dump`, `files/` | `rclone:gdrive:backups/contabo-server/vaultwarden` |
+| `paperless-backup.timer`, 01:45 | `paperless.pg.dump`, `files/` | `rclone:gdrive:backups/contabo-server/paperless` |
 
 All come from the function `mkBackup` in `backup.nix`. A run briefly stops the service,
 writes a logical database dump plus a copy of its files, and sends them to the encrypted
 Restic repository. It then downloads the new snapshot again and compares it with the
 source. Raw database directories are intentionally not copied. Retention: 7 daily,
 4 weekly, 12 monthly, 3 yearly snapshots.
+
+Each run copies all files to the staging directory and downloads them again for the check,
+so it temporarily needs about twice the size of the data on disk. Keep an eye on this as
+the Paperless archive grows.
 
 Create the two agenix secrets before deploying:
 
@@ -333,6 +365,18 @@ restore its files before starting it:
 
 ```bash
 rsync -a --chown=vaultwarden:vaultwarden /path/to/files/ /var/lib/vaultwarden/
+```
+
+Paperless works the same way, with `paperless` as database and role. Stopping the scheduler
+also stops the web server and the consumer, and starting it starts all of them. The
+search index is not part of the backup and is rebuilt from the database:
+
+```bash
+systemctl stop paperless-scheduler paperless-task-queue
+# load paperless.pg.dump as shown for Vikunja
+rsync -a --chown=paperless:paperless /path/to/files/ /var/lib/paperless/
+systemctl start paperless-scheduler
+paperless-manage document_index reindex
 ```
 
 ## Adding a Service
