@@ -16,6 +16,7 @@ in
     ./kimai.nix
     ./vaultwarden.nix
     ./paperless.nix
+    ./mealie.nix
   ];
 
   nixpkgs.config.allowUnfree = true;

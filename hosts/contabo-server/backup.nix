@@ -270,4 +270,21 @@ lib.mkMerge [
       ${config.services.paperless.dataDir}/ "$staging/files/"
   '';
 })
+
+(mkBackup {
+  name = "mealie";
+  title = "Mealie";
+  units = [ "mealie.service" ];
+  database = "postgresql.target";
+  startAt = "*-*-* 02:00:00";
+  packages = [ config.services.postgresql.package ];
+  # Recipe images and attachments, and the keys that sign the login tokens.
+  dump = ''
+    runuser -u postgres -- pg_dump --format=custom mealie \
+      > "$staging/mealie.pg.dump"
+
+    rsync -a --exclude=/.temp --exclude='/mealie.log*' \
+      /var/lib/mealie/ "$staging/files/"
+  '';
+})
 ]

@@ -37,6 +37,14 @@ Tailnet device (HTTPS on port 443)
     Paperless-ngx (documents)    127.0.0.1:28981
          ↓
     PostgreSQL 18, Redis         Unix sockets
+
+Tailnet device (HTTPS on port 443)
+         ↓
+    Tailscale Service svc:rezepte   https://rezepte.tailde2048.ts.net
+         ↓
+    Mealie (recipes)             127.0.0.1:9000
+         ↓
+    PostgreSQL 18                /run/postgresql (Unix socket)
 ```
 
 Nothing but SSH is reachable from the internet.
@@ -60,9 +68,12 @@ Nothing but SSH is reachable from the internet.
   advertised as `svc:docs` by `paperless-tailscale`. It has its own database on the
   PostgreSQL server and a Redis instance as task queue. Documents are stored in
   `/var/lib/paperless/media/`. Tika and Gotenberg (Office files and mails) are not enabled.
+- **Mealie** (`mealie.nix`, recipes and meal planner) is advertised as `svc:rezepte` by
+  `mealie-tailscale`. It has its own database on the PostgreSQL server, images are stored
+  in `/var/lib/mealie/`. Signups are closed, new accounts need an invitation or the admin.
 
 Versions come from the `nixpkgs` input in `flake.lock`. `nix flake update` therefore
-also updates Vikunja, Kimai, Vaultwarden and Paperless, which can migrate their databases. Going back to an older
+also updates Vikunja, Kimai, Vaultwarden, Paperless and Mealie, which can migrate their databases. Going back to an older
 version needs a backup. PostgreSQL and MariaDB are pinned to a major version, because
 major upgrades need a manual migration.
 
@@ -90,6 +101,8 @@ major upgrades need a manual migration.
 - **`vaultwarden.nix`** - Vaultwarden, its database and its Tailscale Service
 
 - **`paperless.nix`** - Paperless-ngx, its database and its Tailscale Service
+
+- **`mealie.nix`** - Mealie, its database and its Tailscale Service
 
 - **`backup.nix`** - Nightly backups of all services
 
@@ -193,10 +206,12 @@ sudo tailscale up
 ├── kimai/<domain>/           (uploads, invoices, app secret, cache)
 ├── vaultwarden/              (attachments, sends, token signing key)
 ├── paperless/                (documents, thumbnails, search index, secret key)
+├── mealie/                   (recipe images, token signing keys)
 ├── vikunja-backup/           (staging directory during a backup)
 ├── kimai-backup/             (staging directory during a backup)
 ├── vaultwarden-backup/       (staging directory during a backup)
-└── paperless-backup/         (staging directory during a backup)
+├── paperless-backup/         (staging directory during a backup)
+└── mealie-backup/            (staging directory during a backup)
 ```
 
 ## Networking
@@ -205,13 +220,13 @@ sudo tailscale up
 - **Port 22** (SSH) - allowed, key only
 - **Port 41641/udp** (Tailscale) - allowed
 - **Ports 80 and 443** - closed, HTTPS is only served inside the tailnet
-- **Port 5432** (PostgreSQL) - **NOT exposed**, Vikunja, Vaultwarden and Paperless use the Unix socket
+- **Port 5432** (PostgreSQL) - **NOT exposed**, Vikunja, Vaultwarden, Paperless and Mealie use the Unix socket
 - **Port 3306** (MariaDB) - disabled, Kimai uses the Unix socket
 
 ### DNS
 - `todo.tailde2048.ts.net` → virtual IP of the Tailscale Service, through MagicDNS
-- `time.tailde2048.ts.net`, `psw.tailde2048.ts.net`, `docs.tailde2048.ts.net` → the same
-  for Kimai, Vaultwarden and Paperless
+- `time.tailde2048.ts.net`, `psw.tailde2048.ts.net`, `docs.tailde2048.ts.net`,
+  `rezepte.tailde2048.ts.net` → the same for Kimai, Vaultwarden, Paperless and Mealie
 - Nameservers: `195.179.224.53`, `209.126.15.53` (Contabo DNS)
 
 ## Maintenance
@@ -281,6 +296,7 @@ the client: a new one would not see the existing repository.
 | `kimai-backup.timer`, 01:15 | `kimai.sql`, `files/` | `rclone:gdrive:backups/contabo-server/kimai` |
 | `vaultwarden-backup.timer`, 01:30 | `vaultwarden.pg.dump`, `files/` | `rclone:gdrive:backups/contabo-server/vaultwarden` |
 | `paperless-backup.timer`, 01:45 | `paperless.pg.dump`, `files/` | `rclone:gdrive:backups/contabo-server/paperless` |
+| `mealie-backup.timer`, 02:00 | `mealie.pg.dump`, `files/` | `rclone:gdrive:backups/contabo-server/mealie` |
 
 All come from the function `mkBackup` in `backup.nix`. A run briefly stops the service,
 writes a logical database dump plus a copy of its files, and sends them to the encrypted
@@ -377,6 +393,13 @@ systemctl stop paperless-scheduler paperless-task-queue
 rsync -a --chown=paperless:paperless /path/to/files/ /var/lib/paperless/
 systemctl start paperless-scheduler
 paperless-manage document_index reindex
+```
+
+Mealie also works like Vikunja, with `mealie` as service, database and role. Its files
+belong to a dynamic user, systemd corrects the owner at the next start:
+
+```bash
+rsync -a /path/to/files/ /var/lib/mealie/
 ```
 
 ## Adding a Service
